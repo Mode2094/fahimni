@@ -277,4 +277,69 @@ class UngradedExerciseSurfaces2026_11Test extends TenantTestCase
             ->assertJsonPath('exercise.has_pass_mark', false)
             ->assertJsonPath('exercise.assessment_mode', 'graded');
     }
+
+    // ─── Notifications already stored before the fix must not leak ──────
+
+    /**
+     * The teacher's student already has old "exam.graded" rows reading
+     * «لم تنجح … نتيجتك: 0.00%». Those rows must read as a submission on the
+     * notifications page, without mutating the stored payload.
+     */
+    private function legacyGradedNotification($tenant, $student, Exam $exam, string $percentage = '0.00'): string
+    {
+        $id = UuidV7::generate();
+        DB::table('notifications')->insert([
+            'id' => $id, 'tenant_id' => $tenant->id, 'type' => 'exam.graded',
+            'notifiable_type' => \App\Models\User::class, 'notifiable_id' => $student->id,
+            'title' => "لم تنجح في الاختبار: {$exam->title}",
+            'body' => "تم تصحيح اختبارك '{$exam->title}'. نتيجتك: {$percentage}%",
+            'data' => json_encode(['exam_id' => $exam->id, 'exam_title' => $exam->title, 'percentage' => $percentage, 'passed' => false]),
+            'read_at' => null, 'read_in_app' => false,
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        return $id;
+    }
+
+    /** @test */
+    public function test_a_legacy_graded_notification_for_an_ungraded_exam_reads_as_submitted(): void
+    {
+        [$tenant, , $course, $section] = $this->workspace();
+        $student = $this->makeUser();
+        $this->attachToTenant($student, $tenant, 'student');
+        $exam = $this->worksheet($tenant, $course, $section);
+        $id = $this->legacyGradedNotification($tenant, $student, $exam);
+
+        $res = $this->withHeaders($this->authHeaders($student, $tenant))
+            ->getJson('/api/v1/notifications')
+            ->assertOk();
+
+        $row = collect($res->json('notifications'))->firstWhere('id', $id);
+        $this->assertNotNull($row);
+        $this->assertSame(0, preg_match('/لم تنجح|0\.00%|نتيجتك/u', $row['title'].' '.$row['body']));
+        $this->assertStringContainsString('تم تسليم التمرين', $row['title']);
+    }
+
+    /** @test */
+    public function test_a_legacy_graded_notification_for_a_real_graded_exam_is_untouched(): void
+    {
+        [$tenant, , $course, $section] = $this->workspace();
+        $student = $this->makeUser();
+        $this->attachToTenant($student, $tenant, 'student');
+        $exam = $this->worksheet($tenant, $course, $section, passMark: 50);
+        $id = $this->legacyGradedNotification($tenant, $student, $exam);
+
+        $res = $this->withHeaders($this->authHeaders($student, $tenant))
+            ->getJson('/api/v1/notifications')
+            ->assertOk();
+
+        $row = collect($res->json('notifications'))->firstWhere('id', $id);
+        $this->assertNotNull($row);
+        $this->assertStringContainsString('لم تنجح', $row['title']);
+        $this->assertStringContainsString('نتيجتك', $row['body']);
+
+        // The stored payload is never mutated by the read-time rewrite.
+        $stored = DB::table('notifications')->where('id', $id)->first();
+        $this->assertStringContainsString('0.00', (string) $stored->body);
+    }
 }

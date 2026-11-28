@@ -118,7 +118,7 @@ export default function ExamsPage() {
                     {showsPassMark(e) ? (
                       <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-700"><Target className="h-3 w-3" />{t('نجاح', 'Pass')}: {e.pass_mark_percent}%</span>
                     ) : (
-                      <span className="inline-flex items-center gap-1.5 rounded-full bg-teal-50 px-2.5 py-1 text-[11px] font-semibold text-teal-700"><Target className="h-3 w-3" />{t('تمرين غير مُقيَّم', 'Ungraded practice')}</span>
+                      <span className="inline-flex items-center gap-1.5 rounded-full bg-teal-50 px-2.5 py-1 text-[11px] font-semibold text-teal-700"><Target className="h-3 w-3" />{t('غير مُقيَّم', 'Ungraded')}</span>
                     )}
                     {e.shuffle_questions && <Badge className="bg-teal-50 text-teal-700 border-0 text-[10px] rounded-full">{t('أسئلة عشوائية', 'Shuffled')}</Badge>}
                   </div>
