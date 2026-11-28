@@ -132,7 +132,7 @@ function ExerciseCard({ exercise, preview = false }: { exercise: any; preview?: 
           </div>
           {exercise.last && (ungraded ? (
             <p className="text-xs mt-1 font-medium text-teal-600">
-              {t('أكملت هذا التمرين — التمارين غير المُقيَّمة لا تُحتسب في معدلك.', 'You completed this practice — ungraded exercises never count toward your average.')}
+              {t('أكملت هذا التمرين — التمارين غير المُقيَّمة لا تُحتسب في معدلك.', 'You completed this exercise — ungraded work never counts toward your average.')}
             </p>
           ) : (
             <p className={`text-xs mt-1 font-medium ${exercise.last.passed ? 'text-emerald-600' : 'text-amber-600'}`}>

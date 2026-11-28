@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Integrations\Contracts\MessagingDriver;
 use App\Jobs\SendNotificationJob;
 use App\Mail\PlatformNotification;
+use App\Models\Exam;
 use App\Models\NotificationPreference;
 use App\Models\User;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
@@ -344,7 +345,60 @@ class NotificationService
             return $row;
         });
 
+        $this->rewriteUngradedExamNotifications(
+            $paginator->getCollection(),
+            User::where('id', $userId)->value('locale'),
+        );
+
         return $paginator;
+    }
+
+    /**
+     * A stored "exam.graded" notification for an exercise that carries no mark
+     * (the teacher's worksheets, or a skill practice) must never read as a 0%
+     * or «لم تنجح». Rows written before that rule existed are corrected here, at
+     * read time, from the exam's *current* state — the stored payload is left
+     * untouched, and a genuinely graded exam keeps its pass/fail text.
+     *
+     * @param  \Illuminate\Support\Collection<int, object>  $rows
+     */
+    private function rewriteUngradedExamNotifications(Collection $rows, ?string $locale): void
+    {
+        $examIds = $rows
+            ->filter(fn ($row) => ($row->type ?? null) === 'exam.graded')
+            ->map(fn ($row) => is_array($row->data) ? ($row->data['exam_id'] ?? null) : null)
+            ->filter()->unique()->values()->all();
+
+        if ($examIds === []) {
+            return;
+        }
+
+        $isAr = ! str_starts_with((string) $locale, 'en');
+        $exams = Exam::whereIn('id', $examIds)->get()->keyBy('id');
+
+        $rows->transform(function ($row) use ($exams, $isAr) {
+            if (($row->type ?? null) !== 'exam.graded') {
+                return $row;
+            }
+
+            $data = is_array($row->data) ? $row->data : [];
+            $exam = $data['exam_id'] ? ($exams[$data['exam_id']] ?? null) : null;
+
+            if (! $exam instanceof Exam || ! $exam->isUngraded()) {
+                return $row;
+            }
+
+            $examTitle = $data['exam_title'] ?? $exam->title;
+
+            $row->title = $isAr
+                ? "تم تسليم التمرين: {$examTitle}"
+                : "Exercise submitted: {$examTitle}";
+            $row->body = $isAr
+                ? 'تم استلام تسليمك وسيطّلع عليه معلمك.'
+                : 'Your submission was received and your teacher will review it.';
+
+            return $row;
+        });
     }
 
     public function unreadCount(string $userId, ?string $tenantId = null): int
