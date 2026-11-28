@@ -875,7 +875,7 @@ class ExamAttemptController extends Controller
         )->count();
         $attemptsLeft = $exam->max_attempts > 0 ? max(0, $exam->max_attempts - $attemptsUsed) : -1;
 
-        if ($passed) {
+        if ($passed && ! $exam->isUngraded()) {
             app(StudentGamificationService::class)->award(
                 $request->user(),
                 $exam->tenant_id,
@@ -895,6 +895,7 @@ class ExamAttemptController extends Controller
                 'percentage' => $percentage,
                 'passed' => $passed,
                 'needs_review' => $needsReview,
+                'ungraded' => $exam->isUngraded(),
                 'pass_mark' => $exam->pass_mark_percent,
                 'attempts_left' => $attemptsLeft,
             ],
@@ -1010,7 +1011,7 @@ class ExamAttemptController extends Controller
             'reviewed_by' => $request->user()->id,
         ]);
 
-        if ($passed) {
+        if ($passed && ! $exam->isUngraded()) {
             app(StudentGamificationService::class)->award(
                 $attempt->student,
                 $exam->tenant_id,
@@ -1022,13 +1023,26 @@ class ExamAttemptController extends Controller
             );
         }
 
+        // The student is told the review happened. An ungraded exercise has no
+        // pass/fail, so it stays a submission acknowledgement — never a 0%.
+        $isAr = ($attempt->student->locale ?? 'ar') === 'ar';
+        $submissionOnly = $exam->isUngraded();
+
         app(NotificationService::class)->notify(
             notifiable: $attempt->student,
             type: 'exam.graded',
-            title: 'Your exam has been reviewed',
-            body: 'Your teacher reviewed your exam: '.($exam->title ?? '').'.',
+            title: $submissionOnly
+                ? ($isAr ? "تم تسليم التمرين: {$exam->title}" : "Exercise submitted: {$exam->title}")
+                : ($isAr
+                    ? ($passed ? "نجحت في الاختبار: {$exam->title}" : "لم تنجح في الاختبار: {$exam->title}")
+                    : 'Exam '.($passed ? 'passed' : 'failed').': '.($exam->title ?? '')),
+            body: $submissionOnly
+                ? ($isAr ? 'اطّلع معلمك على تسليمك.' : 'Your teacher has reviewed your submission.')
+                : ($isAr
+                    ? "تم تصحيح اختبارك '{$exam->title}'. نتيجتك: {$percentage}%"
+                    : "Your exam '{$exam->title}' has been graded. Score: {$percentage}%"),
             tenantId: $exam->tenant_id,
-            data: ['exam_id' => $exam->id, 'attempt_id' => $attempt->id, 'percentage' => $percentage],
+            data: ['exam_id' => $exam->id, 'attempt_id' => $attempt->id, 'percentage' => $percentage, 'ungraded' => $submissionOnly],
         );
 
         return response()->json([

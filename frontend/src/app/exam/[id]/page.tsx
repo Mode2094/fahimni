@@ -95,8 +95,10 @@ export default function ExamPage({ params }: { params: Promise<{ id: string }> }
   violationRef.current = registerViolation;
 
   // Ungraded skill practice: no timer, no points, no pass/fail, no anti-cheat.
-  // The server decides completion; this only reflects the exam's own mode.
+  // The server decides completion; this only reflects the exam's own mode. A
+  // worksheet created without a pass mark is ungraded too, so fold it in.
   const practice = exam?.assessment_mode === 'practice';
+  const ungraded = exam?.is_ungraded ?? practice;
 
   const typeLabel = (tp: string) => {
     const map: Record<string, [string, string]> = {
@@ -372,7 +374,10 @@ export default function ExamPage({ params }: { params: Promise<{ id: string }> }
               <>
                 <div className="p-3 rounded-xl bg-gray-50"><p className="text-xs text-gray-400">{t('المدة', 'Duration')}</p><p className="font-bold text-lg">{exam?.duration_minutes || 0} {t('د', 'm')}</p></div>
                 <div className="p-3 rounded-xl bg-gray-50"><p className="text-xs text-gray-400">{t('الأسئلة', 'Questions')}</p><p className="font-bold text-lg">{exam?.questions_count ?? questions.length}</p></div>
-                <div className="p-3 rounded-xl bg-gray-50"><p className="text-xs text-gray-400">{t('النجاح', 'Pass')}</p><p className="font-bold text-lg">{exam?.pass_mark_percent || 0}%</p></div>
+                <div className="p-3 rounded-xl bg-gray-50">
+                  <p className="text-xs text-gray-400">{ungraded ? t('النتيجة', 'Result') : t('النجاح', 'Pass')}</p>
+                  <p className="font-bold text-lg">{ungraded ? t('بدون علامة', 'No mark') : `${exam?.pass_mark_percent || 0}%`}</p>
+                </div>
               </>
             )}
           </div>
@@ -407,6 +412,22 @@ export default function ExamPage({ params }: { params: Promise<{ id: string }> }
                   ))}
                 </div>
               )}
+              <div className="flex justify-center gap-3 pt-2">
+                {previewMode ? (
+                  <>
+                    <Button onClick={startExam} className="gap-2 rounded-full"><RotateCcw className="h-4 w-4" />{t('إعادة المعاينة', 'Preview again')}</Button>
+                    <Button variant="outline" onClick={() => window.close()}>{t('إغلاق المعاينة', 'Close preview')}</Button>
+                  </>
+                ) : (
+                  <a href="/my-learning"><Button variant="outline">{t('العودة', 'Back')}</Button></a>
+                )}
+              </div>
+            </div>
+          ) : result && ungraded ? (
+            <div className="space-y-3">
+              <div className="flex h-24 w-24 items-center justify-center rounded-full bg-teal-100 mx-auto"><CheckCircle className="h-12 w-12 text-teal-600" /></div>
+              <h2 className="text-3xl font-bold">{t('تم التسليم', 'Submitted')}</h2>
+              <p className="text-sm text-gray-500">{t('تم استلام تسليمك — هذا التمرين غير مُقيَّم ولا تُحتسب له درجة.', 'Your submission was received — this exercise is ungraded and no score is recorded.')}</p>
               <div className="flex justify-center gap-3 pt-2">
                 {previewMode ? (
                   <>
@@ -464,7 +485,9 @@ export default function ExamPage({ params }: { params: Promise<{ id: string }> }
             <>
               <p className="text-gray-500">{practice
                 ? t('تمرين مهارة بلا وقت ولا درجات — أكمله متى شئت. لا يُحتسب في معدلك ولا في ترتيب الطلاب.', 'A skill practice with no timer and no score — finish whenever you like. It never affects your average or the leaderboard.')
-                : t(`لديك ${exam?.duration_minutes || 30} دقيقة. نسبة النجاح ${exam?.pass_mark_percent ?? 0}%.`, `You have ${exam?.duration_minutes || 30} minutes. Pass mark ${exam?.pass_mark_percent ?? 0}%.`)}</p>
+                : ungraded
+                  ? t('تمرين بلا علامة ولا نسبة نجاح — أكمله متى شئت، ولا تُحتسب له درجة.', 'An exercise with no pass mark — finish whenever you like; no score is recorded.')
+                  : t(`لديك ${exam?.duration_minutes || 30} دقيقة. نسبة النجاح ${exam?.pass_mark_percent ?? 0}%.`, `You have ${exam?.duration_minutes || 30} minutes. Pass mark ${exam?.pass_mark_percent ?? 0}%.`)}</p>
               {!previewMode && !practice && exam?.anti_cheat_enabled !== false && (
                 <div className="flex items-start gap-2 p-3 rounded-xl bg-amber-50 text-amber-700 text-xs text-start">
                   <ShieldAlert className="h-4 w-4 shrink-0 mt-0.5" />
@@ -474,7 +497,7 @@ export default function ExamPage({ params }: { params: Promise<{ id: string }> }
               {!previewMode && !practice && exam?.max_attempts > 0 && (
                 <p className="text-xs text-gray-400">{t(`عدد المحاولات المسموح بها لهذا الاختبار: ${exam.max_attempts}. تظهر لك المتبقي عند البدء.`, `This exam allows ${exam.max_attempts} attempts. Your remaining count is shown when you start.`)}</p>
               )}
-              <Button size="lg" onClick={startExam}>{previewMode ? t('ابدأ المعاينة', 'Start preview') : practice ? t('ابدأ التمرين', 'Start practice') : t('ابدأ الاختبار', 'Start Exam')}</Button>
+              <Button size="lg" onClick={startExam}>{previewMode ? t('ابدأ المعاينة', 'Start preview') : ungraded ? t('ابدأ التمرين', 'Start exercise') : t('ابدأ الاختبار', 'Start Exam')}</Button>
             </>
           )}
         </Card>

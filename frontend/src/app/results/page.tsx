@@ -39,7 +39,7 @@ export default function ResultsPage() {
   // Only finished, graded assessments feed the pass/average/best tiles. An
   // in-progress attempt and an ungraded practice exercise are never a grade,
   // and must never drag an average down or read as a failure.
-  const graded = attempts.filter((a) => !a.is_practice && a.status === 'submitted' && !a.needs_review);
+  const graded = attempts.filter((a) => !a.is_ungraded && !a.is_practice && a.status === 'submitted' && !a.needs_review);
   const passed = graded.filter((a) => a.passed).length;
   const avg = graded.length ? Math.round(graded.reduce((a, x) => a + Number(x.percentage || 0), 0) / graded.length) : 0;
   const best = graded.length ? Math.max(...graded.map((a) => Number(a.percentage || 0))) : 0;
@@ -97,25 +97,30 @@ export default function ResultsPage() {
             {attempts.map((r) => {
               const pct = Number(r.percentage) || 0;
               const isPractice = !!r.is_practice;
+              const isUngraded = !!r.is_ungraded || isPractice;
               const inProgress = r.status === 'in_progress';
-              const pendingReview = !isPractice && r.status === 'submitted' && !!r.needs_review;
-              const isGradedResult = !isPractice && r.status === 'submitted' && !r.needs_review;
+              const pendingReview = !isUngraded && r.status === 'submitted' && !!r.needs_review;
+              const isGradedResult = !isUngraded && r.status === 'submitted' && !r.needs_review;
               const ok = isGradedResult && !!r.passed;
 
-              // One authoritative status → one label. A practice exercise is
+              // One authoritative status → one label. An ungraded exercise is
               // never "Failed", an in-progress attempt is never a 0%, and a
               // graded attempt awaiting the teacher is neither pass nor fail.
               const view = isPractice
                 ? (inProgress
                   ? { label: t('قيد التمرين', 'In progress'), icon: RefreshCw, color: 'text-amber-600', bg: 'bg-amber-500/10', accent: 'linear-gradient(180deg, #d97706, #f59e0b)' }
                   : { label: t('مكتمل', 'Completed'), icon: CheckCircle, color: 'text-teal-600', bg: 'bg-teal-500/10', accent: 'linear-gradient(180deg, #0d9488, #14b8a6)' })
-                : inProgress
-                  ? { label: t('قيد الاختبار', 'In progress'), icon: RefreshCw, color: 'text-amber-600', bg: 'bg-amber-500/10', accent: 'linear-gradient(180deg, #d97706, #f59e0b)' }
-                  : pendingReview
-                    ? { label: t('تم التسليم', 'Submitted'), icon: CheckCircle, color: 'text-teal-600', bg: 'bg-teal-500/10', accent: 'linear-gradient(180deg, #0d9488, #14b8a6)' }
-                    : ok
-                      ? { label: t('ناجح', 'Passed'), icon: CheckCircle, color: 'text-emerald-600', bg: 'bg-emerald-500/10', accent: 'linear-gradient(180deg, #059669, #10b981)' }
-                      : { label: t('راسب', 'Failed'), icon: XCircle, color: 'text-red-500', bg: 'bg-red-500/10', accent: 'linear-gradient(180deg, #ef4444, #f97316)' };
+                : isUngraded
+                  ? (inProgress
+                    ? { label: t('قيد التمرين', 'In progress'), icon: RefreshCw, color: 'text-amber-600', bg: 'bg-amber-500/10', accent: 'linear-gradient(180deg, #d97706, #f59e0b)' }
+                    : { label: t('تم التسليم', 'Submitted'), icon: CheckCircle, color: 'text-teal-600', bg: 'bg-teal-500/10', accent: 'linear-gradient(180deg, #0d9488, #14b8a6)' })
+                  : inProgress
+                    ? { label: t('قيد الاختبار', 'In progress'), icon: RefreshCw, color: 'text-amber-600', bg: 'bg-amber-500/10', accent: 'linear-gradient(180deg, #d97706, #f59e0b)' }
+                    : pendingReview
+                      ? { label: t('تم التسليم', 'Submitted'), icon: CheckCircle, color: 'text-teal-600', bg: 'bg-teal-500/10', accent: 'linear-gradient(180deg, #0d9488, #14b8a6)' }
+                      : ok
+                        ? { label: t('ناجح', 'Passed'), icon: CheckCircle, color: 'text-emerald-600', bg: 'bg-emerald-500/10', accent: 'linear-gradient(180deg, #059669, #10b981)' }
+                        : { label: t('راسب', 'Failed'), icon: XCircle, color: 'text-red-500', bg: 'bg-red-500/10', accent: 'linear-gradient(180deg, #ef4444, #f97316)' };
 
               return (
                 <Card key={r.id} className="border-0 shadow-sm p-5 overflow-hidden relative transition-all hover:shadow-md">
@@ -129,6 +134,9 @@ export default function ResultsPage() {
                         <h3 className="font-bold truncate">{r.exam_title || t('اختبار', 'Exam')}</h3>
                         {isPractice && (
                           <Badge className="bg-teal-50 text-teal-700 border-0 rounded-full">{t('تمرين مهارة', 'Skill practice')}</Badge>
+                        )}
+                        {!isPractice && isUngraded && (
+                          <Badge className="bg-teal-50 text-teal-700 border-0 rounded-full">{t('غير مُقيَّم', 'Ungraded')}</Badge>
                         )}
                         <Badge className={`border-0 rounded-full ${view.bg} ${view.color}`}>
                           <view.icon className="h-3 w-3 me-1" />{view.label}
@@ -145,9 +153,11 @@ export default function ResultsPage() {
                         <p className="text-xs text-gray-500 mt-1.5">
                           {isPractice
                             ? t('لا يُحتسب هذا التمرين في معدلك ولا في ترتيب الطلاب.', 'This practice does not affect your average or the leaderboard.')
-                            : pendingReview
-                              ? t('تم استلام تسليمك.', 'Your submission was received.')
-                              : t('لم تُسجَّل نتيجة بعد — أكمل الاختبار لعرض النتيجة.', 'No result yet — finish the exam to see it.')}
+                            : isUngraded
+                              ? t('تم استلام تسليمك — هذا التمرين غير مُقيَّم.', 'Your submission was received — this exercise is ungraded.')
+                              : pendingReview
+                                ? t('تم استلام تسليمك.', 'Your submission was received.')
+                                : t('لم تُسجَّل نتيجة بعد — أكمل الاختبار لعرض النتيجة.', 'No result yet — finish the exam to see it.')}
                         </p>
                       )}
                     </div>
