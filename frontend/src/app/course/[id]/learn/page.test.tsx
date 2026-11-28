@@ -105,4 +105,24 @@ describe('Course learn page — practice exercise card', () => {
     expect(screen.getByText(/نجاح 60%/)).toBeInTheDocument();
     expect(screen.queryByText('غير مُقيَّم')).toBeNull();
   });
+
+  it('hides the pass mark and last result on a worksheet created without a pass mark', async () => {
+    // The teacher's exercises are mode "graded" but carry a 0% pass mark; a
+    // 0.00% / «لم ينجح» must never leak onto the card.
+    mockLesson({
+      id: 'ex3', exam_id: 'e3', title: 'ورقة عمل', questions_count: 4,
+      duration_minutes: 10, pass_mark_percent: 0, attempts_used: 1, attempts_left: 2,
+      assessment_mode: 'graded', position: 'after_content',
+      last: { percentage: 0, passed: false, needs_review: true }, best_percentage: 0,
+    });
+
+    renderPage();
+
+    expect(await screen.findByText('ورقة عمل')).toBeInTheDocument();
+    expect(screen.getByText('غير مُقيَّم')).toBeInTheDocument();
+    expect(screen.queryByText(/نجاح 0%/)).toBeNull();
+    expect(screen.queryByText(/آخر نتيجة/)).toBeNull();
+    expect(screen.queryByText(/لم ينجح/)).toBeNull();
+    expect(screen.queryByText(/0(\.00)?%/)).toBeNull();
+  });
 });

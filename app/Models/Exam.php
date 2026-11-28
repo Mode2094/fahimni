@@ -33,6 +33,26 @@ class Exam extends Model
         return $this->assessment_mode === self::MODE_PRACTICE;
     }
 
+    /**
+     * A real passing threshold exists. A formal graded exam always needs one;
+     * a worksheet/exercise the teacher created with a 0% mark has none.
+     */
+    public function hasPassMark(): bool
+    {
+        return $this->pass_mark_percent !== null && (float) $this->pass_mark_percent > 0;
+    }
+
+    /**
+     * An exam that carries no grade at all: an interactive practice, or a
+     * worksheet/exercise created without a pass mark. Every student-facing
+     * surface must hide its percentage and pass/fail for it, and acknowledge a
+     * submission as such — never as a 0% failure.
+     */
+    public function isUngraded(): bool
+    {
+        return $this->isPractice() || ! $this->hasPassMark();
+    }
+
     protected $fillable = [
         'tenant_id', 'course_id', 'section_id', 'title', 'description',
         'duration_minutes', 'pass_mark_percent', 'max_attempts',

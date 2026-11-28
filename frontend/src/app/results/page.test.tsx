@@ -88,6 +88,32 @@ describe('Results page — submitted HTML practice/attempts', () => {
     expect(card).not.toHaveTextContent('%');
   });
 
+  it('shows a no-pass-mark worksheet as submitted without a 0% or a failure', async () => {
+    mockAttempts([
+      {
+        id: 'a4',
+        exam_title: 'ورقة عمل الاشتقاق',
+        status: 'submitted',
+        is_practice: false,
+        is_ungraded: true,
+        needs_review: false,
+        percentage: null,
+        score: null,
+        total_points: null,
+        passed: null,
+        submitted_at: '2026-11-20T10:00:00Z',
+      },
+    ]);
+
+    render(<ResultsPage />);
+
+    const card = await awaitCardFor('ورقة عمل الاشتقاق');
+    expect(within(card).getAllByText('تم التسليم').length).toBeGreaterThan(0);
+    expect(card).toHaveTextContent('تم استلام تسليمك');
+    expect(card).not.toHaveTextContent('راسب');
+    expect(card).not.toHaveTextContent('%');
+  });
+
   it('still shows the real grade for a normal graded exam', async () => {
     mockAttempts([
       {

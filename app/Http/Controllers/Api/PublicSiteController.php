@@ -615,7 +615,7 @@ class PublicSiteController extends Controller
                     ->where('user_id', $user->id)
                     ->where('status', 'submitted')
                     ->orderByDesc('created_at')
-                    ->get(['id', 'score', 'total_points', 'percentage', 'passed']);
+                    ->get(['id', 'score', 'total_points', 'percentage', 'passed', 'needs_review']);
 
                 $used = $attempts->count();
                 $attemptsLeft = $exam->max_attempts > 0 ? max(0, $exam->max_attempts - $used) : -1;
@@ -630,8 +630,11 @@ class PublicSiteController extends Controller
                     'duration_minutes' => $exam->duration_minutes,
                     'pass_mark_percent' => (float) $exam->pass_mark_percent,
                     // The client hides every pass-mark / pass-fail indicator for
-                    // an ungraded practice (assessment_mode = practice).
+                    // an ungraded exercise (assessment_mode = practice, or a
+                    // worksheet created without a pass mark).
                     'assessment_mode' => $exam->assessment_mode ?? 'graded',
+                    'has_pass_mark' => $exam->hasPassMark(),
+                    'is_ungraded' => $exam->isUngraded(),
                     'max_attempts' => $exam->max_attempts,
                     'attempts_used' => $used,
                     'attempts_left' => $attemptsLeft,
@@ -640,6 +643,7 @@ class PublicSiteController extends Controller
                     'last' => $last ? [
                         'percentage' => (float) $last->percentage,
                         'passed' => (bool) $last->passed,
+                        'needs_review' => (bool) $last->needs_review,
                     ] : null,
                 ];
             }

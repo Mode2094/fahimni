@@ -17,6 +17,8 @@ class ExamResource extends JsonResource
             'description' => $this->description,
             'duration_minutes' => $this->duration_minutes,
             'pass_mark_percent' => $this->pass_mark_percent,
+            'has_pass_mark' => $this->hasPassMark(),
+            'is_ungraded' => $this->isUngraded(),
             'max_attempts' => $this->max_attempts,
             'random_questions_count' => $this->random_questions_count,
             'anti_cheat_enabled' => $this->anti_cheat_enabled,
