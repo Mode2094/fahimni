@@ -5,6 +5,7 @@ use App\Http\Controllers\Api\ActivationCardController;
 use App\Http\Controllers\Api\Admin\AdminSupportController;
 use App\Http\Controllers\Api\Admin\ManualSubscriptionController;
 use App\Http\Controllers\Api\Admin\TeacherDomainController as AdminTeacherDomainController;
+use App\Http\Controllers\Api\Admin\TenantFeatureOverrideController;
 use App\Http\Controllers\Api\Admin\ViewAsController;
 use App\Http\Controllers\Api\AdminController;
 use App\Http\Controllers\Api\AdminLiveProviderController;
@@ -448,6 +449,13 @@ Route::prefix('v1')->group(function () {
                 Route::post('teachers/{teacher}/subscription/preview', [ManualSubscriptionController::class, 'preview']);
                 Route::post('teachers/{teacher}/subscription/manual', [ManualSubscriptionController::class, 'apply']);
                 Route::get('manual-subscription-operations/{operation}/proof', [ManualSubscriptionController::class, 'proof']);
+
+                // ─── Per-account feature overrides (Super Admin only) ────
+                // Raise/comp ONE limit for ONE account without editing the
+                // shared plan. PlanEngine merges these over the plan features.
+                Route::get('tenants/{tenant}/feature-overrides', [TenantFeatureOverrideController::class, 'index']);
+                Route::put('tenants/{tenant}/feature-overrides', [TenantFeatureOverrideController::class, 'set']);
+                Route::delete('tenants/{tenant}/feature-overrides/{featureKey}', [TenantFeatureOverrideController::class, 'clear']);
 
                 // ─── Custom domain management (per teacher) ──────────────
                 Route::get('teachers/{teacher}/domain', [AdminTeacherDomainController::class, 'show']);
