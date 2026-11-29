@@ -27,7 +27,7 @@ class ExamController extends Controller
 
     public function index(Request $request): JsonResponse
     {
-        $exams = Exam::withCount(['questions', 'attempts'])
+        $query = Exam::withCount(['questions', 'attempts'])
             ->when($request->filled('course_id'), fn ($q) => $q->where('course_id', $request->course_id))
             ->when(
                 $this->isTenantStaff($request) && $request->filled('is_published'),
@@ -50,17 +50,32 @@ class ExamController extends Controller
             )
             ->orderBy('sort_order')
             ->orderBy('created_at')
-            ->orderBy('id')
-            ->paginate($this->perPage($request));
+            ->orderBy('id');
+
+        // The exam list is a working set, not a feed: the course editor, the
+        // student exam hall and the lesson-exercise picker all need every exam
+        // of the course. Passing `per_page` (or `page`) opts into server-side
+        // pagination — the same contract as the question bank. Previously the
+        // list silently stopped at 20, so a teacher's 21st exercise looked like
+        // it was never added.
+        $wantsPagination = $request->filled('per_page') || $request->filled('page');
+
+        if ($wantsPagination) {
+            $exams = $query->paginate($this->perPage($request));
+
+            return response()->json([
+                'exams' => ExamResource::collection($exams->items()),
+                'pagination' => [
+                    'current_page' => $exams->currentPage(),
+                    'last_page' => $exams->lastPage(),
+                    'per_page' => $exams->perPage(),
+                    'total' => $exams->total(),
+                ],
+            ]);
+        }
 
         return response()->json([
-            'exams' => ExamResource::collection($exams->items()),
-            'pagination' => [
-                'current_page' => $exams->currentPage(),
-                'last_page' => $exams->lastPage(),
-                'per_page' => $exams->perPage(),
-                'total' => $exams->total(),
-            ],
+            'exams' => ExamResource::collection($query->get()),
         ]);
     }
 
