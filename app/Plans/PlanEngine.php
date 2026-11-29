@@ -2,6 +2,7 @@
 
 namespace App\Plans;
 
+use App\Models\TenantFeatureOverride;
 use App\Models\TenantSubscription;
 use Illuminate\Support\Facades\Cache;
 
@@ -125,6 +126,21 @@ class PlanEngine
             ->pluck('feature_value', 'feature_key')
             ->map(fn ($v) => (string) $v)
             ->all();
+
+        // Per-account overrides win over the plan. Support raises one limit for
+        // one account without changing the shared plan (and therefore every
+        // other customer on it). Always queried without the tenant scope so the
+        // snapshot is correct even when resolved for a tenant other than the
+        // current context.
+        $overrides = TenantFeatureOverride::withoutTenant()
+            ->where('tenant_id', $tenantId)
+            ->pluck('feature_value', 'feature_key')
+            ->map(fn ($v) => (string) $v)
+            ->all();
+
+        if ($overrides !== []) {
+            $features = array_merge($features, $overrides);
+        }
 
         return [
             'active' => true,
