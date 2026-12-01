@@ -196,6 +196,65 @@ export const notesApi = {
   remove: (id: string) => api.delete<{ ok: boolean }>(`/student/notes/${id}`).then(r => r.data),
 };
 
+/** ملف/مستند في مكتبة المعلم القابلة لإعادة الاستخدام (PDF/صور). */
+export type LibraryFileItem = {
+  id: string;
+  title: string;
+  category: string | null;
+  original_name: string;
+  extension: string | null;
+  mime_type: string | null;
+  size_bytes: number;
+  is_downloadable: boolean;
+  previewable: boolean;
+  created_at: string | null;
+  /** نقطة التذكرة الموقّعة التي يقرأ منها العارض — نسبية إلى الـ API. */
+  url: string;
+  course_ids?: string[] | null;
+  group_ids?: string[] | null;
+  courses?: { id: string; title: string }[] | null;
+  groups?: { id: string; name: string }[] | null;
+};
+
+/**
+ * المكتبة المستقلة (دوسيات/أوراق عمل/امتحانات/إجابات) — يستعملها المعلم
+ * للرفع والمشاركة، والطالب للاستعراض فقط. الخادم يتحقّق من الصلاحية في كل طلب.
+ */
+export const libraryApi = {
+  list: (params: { q?: string; category?: string; course_id?: string; sort?: string; dir?: string } = {}) =>
+    api.get<{ files: LibraryFileItem[]; can_manage: boolean }>('/library/files', { params })
+      .then(r => ({ files: r.data.files ?? [], can_manage: !!r.data.can_manage })),
+  categories: () => api.get<{ categories: string[] }>('/library/categories').then(r => r.data.categories ?? []),
+  upload: (
+    file: File,
+    meta: { title?: string; category?: string } = {},
+    onProgress?: (percent: number) => void,
+  ) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    if (meta.title) fd.append('title', meta.title);
+    if (meta.category) fd.append('category', meta.category);
+    return api.post<{ file: LibraryFileItem }>('/library/files', fd, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 0,
+      onUploadProgress: (e) => {
+        if (onProgress && e.total) onProgress(Math.round((e.loaded / e.total) * 100));
+      },
+    }).then(r => r.data.file);
+  },
+  update: (id: string, payload: { title?: string; category?: string | null; is_downloadable?: boolean; course_ids?: string[]; group_ids?: string[] }) =>
+    api.put<{ file: LibraryFileItem }>(`/library/files/${id}`, payload).then(r => r.data.file),
+  remove: (id: string) => api.delete<{ message: string }>(`/library/files/${id}`).then(r => r.data),
+  assignGroups: (id: string, groupIds: string[]) =>
+    api.put<{ file: LibraryFileItem }>(`/library/files/${id}/groups`, { group_ids: groupIds }).then(r => r.data.file),
+  lessonFiles: (lessonId: string) =>
+    api.get<{ files: LibraryFileItem[] }>(`/lessons/${lessonId}/library-files`).then(r => r.data.files ?? []),
+  attachToLesson: (lessonId: string, fileIds: string[]) =>
+    api.post<{ files: LibraryFileItem[] }>(`/lessons/${lessonId}/library-files`, { file_ids: fileIds }).then(r => r.data.files ?? []),
+  detachFromLesson: (lessonId: string, fileId: string) =>
+    api.delete<{ message: string }>(`/lessons/${lessonId}/library-files/${fileId}`).then(r => r.data),
+};
+
 export const planRecommender = {
   questions: () => api.get<{ questions: RecommenderQuestion[] }>('/teacher/plan-recommender/questions').then(r => r.data.questions),
   recommend: (answers: Record<string, string>) => api.post<PlanRecommendationResponse>('/teacher/plan-recommender/recommend', { answers }).then(r => r.data),

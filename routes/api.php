@@ -44,6 +44,7 @@ use App\Http\Controllers\Api\LessonController;
 use App\Http\Controllers\Api\LessonNoteController;
 use App\Http\Controllers\Api\LessonProgressController;
 use App\Http\Controllers\Api\LessonQuestionController;
+use App\Http\Controllers\Api\LibraryFileController;
 use App\Http\Controllers\Api\LiveSessionController;
 use App\Http\Controllers\Api\MediaAdminController;
 use App\Http\Controllers\Api\MediaAssetController;
@@ -303,6 +304,22 @@ Route::prefix('v1')->group(function () {
             Route::get('lesson-contents/{content}', [LessonContentController::class, 'show']);
             Route::put('lesson-contents/{content}', [LessonContentController::class, 'update']);
             Route::delete('lesson-contents/{content}', [LessonContentController::class, 'destroy']);
+
+            // ─── Document library (المكتبة) ───────────────────────────
+            // Independent, reusable PDFs shared to courses/groups/lessons.
+            // Reading is open to enrolled students; management is staff-only.
+            Route::get('library/files', [LibraryFileController::class, 'index']);
+            Route::get('library/categories', [LibraryFileController::class, 'categories']);
+            Route::get('library/files/{id}/ticket', [LibraryFileController::class, 'ticket']);
+            Route::get('lessons/{lesson}/library-files', [LibraryFileController::class, 'lessonFiles']);
+            Route::middleware('role:teacher,owner,admin')->group(function () {
+                Route::post('library/files', [LibraryFileController::class, 'store'])->middleware('throttle:uploads');
+                Route::put('library/files/{id}', [LibraryFileController::class, 'update']);
+                Route::delete('library/files/{id}', [LibraryFileController::class, 'destroy']);
+                Route::put('library/files/{id}/groups', [LibraryFileController::class, 'assignGroups']);
+                Route::post('lessons/{lesson}/library-files', [LibraryFileController::class, 'attachLesson']);
+                Route::delete('lessons/{lesson}/library-files/{fileId}', [LibraryFileController::class, 'detachLesson']);
+            });
 
             // ─── Lesson Q&A (أسئلة الطلاب داخل الدرس) ─────────────────
             Route::get('lesson-questions', [LessonQuestionController::class, 'teacherIndex']);
@@ -982,6 +999,9 @@ Route::prefix('v1')->group(function () {
 
     // ─── Protected File Streaming (enrollment check + download policy) ──────
     Route::get('lessons/{lesson}/file', [FileDownloadController::class, 'download']);
+
+    // ─── Library File Streaming (HMAC-signed token in URL, no header) ──────
+    Route::get('library/files/{id}/file', [LibraryFileController::class, 'download']);
 
     // ─── Monitoring (super-admin only, rate-limited) ───────────────────────
     Route::middleware(['auth:sanctum', 'admin', 'throttle:monitoring'])->prefix('admin/monitoring')->group(function () {

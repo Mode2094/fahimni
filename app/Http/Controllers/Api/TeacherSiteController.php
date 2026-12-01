@@ -117,7 +117,11 @@ class TeacherSiteController extends Controller
             'id' => $tenant?->id,
             'slug' => $tenant?->slug,
             'name' => $setting?->academy_name ?? $tenant?->name ?? 'منصتي',
-            'email' => $tenant?->email,
+            // NOTE: the teacher's LOGIN email is private and is deliberately
+            // NOT published here — it is not part of the public site payload
+            // (this payload is served by /public/{slug} and the mobile
+            // teacher-code validation without authentication). Teachers who
+            // want a public address set an explicit contact email below.
             'phone' => $tenant?->phone,
             'logo_url' => $setting?->logo_url ?? null,
             'primary_color' => $setting?->primary_color ?? '#2563eb',
@@ -147,9 +151,23 @@ class TeacherSiteController extends Controller
                 'cta_text' => $config['cta_text'] ?? 'سجل الآن وابدأ التعلم',
                 'contact_whatsapp' => $config['contact_whatsapp'] ?? null,
                 'contact_phone' => $config['contact_phone'] ?? $tenant?->phone,
-                'contact_email' => $config['contact_email'] ?? $tenant?->email,
+                // Public contact email is OPT-IN: it is published only when the
+                // teacher explicitly set one. It never falls back to the login
+                // email (that would silently re-expose the private address).
+                'contact_email' => self::publicContactEmail($config),
             ],
         ];
+    }
+
+    /**
+     * Teacher-entered public contact email, published only when it is a valid
+     * address. Returns null when unset — the login email is never substituted.
+     */
+    private static function publicContactEmail(array $config): ?string
+    {
+        $email = trim((string) ($config['contact_email'] ?? ''));
+
+        return filter_var($email, FILTER_VALIDATE_EMAIL) ? $email : null;
     }
 
     private function isSafeHttpUrl(string $url): bool

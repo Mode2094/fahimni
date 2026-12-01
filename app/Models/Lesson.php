@@ -59,6 +59,17 @@ class Lesson extends Model
     }
 
     /**
+     * Library documents attached inside this lesson. Many per lesson; the
+     * pivot order is the display order.
+     */
+    public function libraryFiles(): BelongsToMany
+    {
+        return $this->belongsToMany(LibraryFile::class, 'library_file_lesson', 'lesson_id', 'library_file_id')
+            ->withPivot('sort_order')
+            ->withTimestamps();
+    }
+
+    /**
      * Visible to a student: either unrestricted (no group rows) or the student
      * is a member of at least one of the restricting groups.
      */

@@ -13,6 +13,7 @@ import LessonQuestions from '@/components/lesson/lesson-questions';
 import { Play, FileText, Lock, ChevronDown, ChevronUp, Loader2, ArrowLeft, ArrowRight, BookOpen, Clock, ShieldCheck, Eye, ClipboardCheck, CalendarClock, Star, Send, Upload, CheckCircle2, XCircle, ListChecks, Search, ClipboardList, Maximize2, Minimize2, Focus, Radio, Pencil } from 'lucide-react';
 import Link from 'next/link';
 import { toast } from 'sonner';
+import { libraryApi, type LibraryFileItem } from '@/services/endpoints';
 import { parsePreviewQuery, parseLearnTaskQuery, buildExamUrl } from '@/lib/course-preview';
 import { isUngradedExam, showsPassMark } from '@/lib/exam-display';
 import { plural, formatDuration } from '@/lib/ar-format';
@@ -173,6 +174,7 @@ export default function LearnPage({ params }: { params: Promise<{ id: string }> 
   const [content, setContent] = useState<any>(null);
   const [contentLoading, setContentLoading] = useState(false);
   const [contentError, setContentError] = useState<string | null>(null);
+  const [libraryFiles, setLibraryFiles] = useState<LibraryFileItem[]>([]);
   const [viewTab, setViewTab] = useState<'lessons' | 'assignments' | 'exams'>('lessons');
   const requestedAssignmentId = useRef<string | null>(null);
   const requestedExamId = useRef<string | null>(null);
@@ -336,10 +338,15 @@ export default function LearnPage({ params }: { params: Promise<{ id: string }> 
     if (!active || active.locked) {
       setContent(null);
       setContentError(null);
+      setLibraryFiles([]);
       return;
     }
     setContentLoading(true);
     setContentError(null);
+    setLibraryFiles([]);
+    // Documents attached to this lesson from the library («المكتبة») render
+    // through the same protected viewer as the lesson's own PDF.
+    libraryApi.lessonFiles(active.id).then(setLibraryFiles).catch(() => setLibraryFiles([]));
     fetch(`${API}/public/courses/${id}/lessons/${active.id}`, { headers: authHeaders() })
       .then(async (r) => {
         const d = await r.json().catch(() => ({}));
@@ -787,6 +794,25 @@ export default function LearnPage({ params }: { params: Promise<{ id: string }> 
                         file={fileContent.file}
                         headers={authHeaders()}
                       />
+                    </div>
+                  )}
+                  {libraryFiles.length > 0 && (
+                    <div className="space-y-3">
+                      {libraryFiles.map((lf) => (
+                        <div key={lf.id} className={contentFs ? 'max-w-3xl w-full mx-auto' : ''}>
+                          <ProtectedFileViewer
+                            file={{
+                              name: lf.original_name || lf.title,
+                              mime_type: lf.mime_type,
+                              size_bytes: lf.size_bytes,
+                              previewable: lf.previewable,
+                              is_downloadable: lf.is_downloadable,
+                              url: lf.url,
+                            }}
+                            headers={authHeaders()}
+                          />
+                        </div>
+                      ))}
                     </div>
                   )}
                   {!preview && !pageBlurred && active && !completedIds.has(active.id) && (() => {

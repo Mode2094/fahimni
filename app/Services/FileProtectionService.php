@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Enrollment;
 use App\Models\Lesson;
+use App\Models\LibraryFile;
 use App\Models\User;
 use App\Support\TokenSigner;
 use Illuminate\Support\Facades\URL;
@@ -138,5 +139,125 @@ class FileProtectionService
         // Drip, prerequisites and expiry enforcement shared with videos,
         // text content and the progress controller.
         return app(CourseAccessService::class)->lessonUnlocked($enrollment, $lesson);
+    }
+
+    /**
+     * Short-lived, HMAC-signed URL for a library file, bound to a user + file.
+     * Same guarantees as lesson files: useless after expiry, not replayable by
+     * another user. `$mode` is a hint re-validated by the serving endpoint.
+     */
+    public function libraryFileUrl(LibraryFile $file, User $user, int $ttl = self::DEFAULT_TTL, string $mode = 'inline'): string
+    {
+        return URL::to('/api/v1/library/files/'.$file->id.'/file?mode='.$mode.'&token='.$this->signLibrary($file->id, $user->id, $ttl));
+    }
+
+    public function signLibrary(string $fileId, string $userId, int $ttl = self::DEFAULT_TTL): string
+    {
+        $payload = [
+            'f' => $fileId,
+            'u' => $userId,
+            'exp' => time() + $ttl,
+            'n' => bin2hex(random_bytes(8)),
+        ];
+
+        $encoded = TokenSigner::base64UrlEncode(json_encode($payload));
+
+        return $encoded.'.'.TokenSigner::sign($encoded);
+    }
+
+    /**
+     * Verify a library token and return the bound user, or null.
+     */
+    public function resolveUserFromLibraryToken(string $token, LibraryFile $file): ?User
+    {
+        $parts = explode('.', $token);
+
+        if (count($parts) !== 2) {
+            return null;
+        }
+
+        [$encoded, $signature] = $parts;
+
+        if (! TokenSigner::matches($encoded, $signature)) {
+            return null;
+        }
+
+        $decoded = json_decode(TokenSigner::base64UrlDecode($encoded), true);
+
+        if (! is_array($decoded)) {
+            return null;
+        }
+
+        if (($decoded['f'] ?? null) !== $file->id) {
+            return null;
+        }
+
+        if (($decoded['exp'] ?? 0) < time()) {
+            return null;
+        }
+
+        return User::find($decoded['u']);
+    }
+
+    /**
+     * Who may open a library file:
+     *   - super admin / tenant staff → yes;
+     *   - a student → only when the file is shared with a course they are
+     *     actively enrolled in, or with a group they belong to (and are still
+     *     enrolled in that group's course).
+     *
+     * A file shared with NOBODY is staff-only — never implicitly public.
+     */
+    public function canAccessLibraryFile(LibraryFile $file, ?User $user): bool
+    {
+        if (! $user || $user->is_active === false) {
+            return false;
+        }
+
+        if ($user->is_super_admin) {
+            return true;
+        }
+
+        $isTenantStaff = $user->tenants()
+            ->where('tenant_id', $file->tenant_id)
+            ->wherePivotIn('role', ['teacher', 'owner', 'admin'])
+            ->wherePivot('status', 'active')
+            ->exists();
+
+        if ($isTenantStaff) {
+            return true;
+        }
+
+        // Shared with an explicit course → any enrolled student.
+        $courseIds = $file->courses()->pluck('courses.id');
+
+        if ($courseIds->isNotEmpty()) {
+            $enrolled = Enrollment::whereIn('course_id', $courseIds)
+                ->where('user_id', $user->id)
+                ->effective()
+                ->exists();
+
+            if ($enrolled) {
+                return true;
+            }
+        }
+
+        // Shared with a group → a member of that group, still enrolled in its course.
+        foreach ($file->groups()->get(['course_groups.id', 'course_groups.course_id']) as $group) {
+            if (! $group->members()->where('users.id', $user->id)->exists()) {
+                continue;
+            }
+
+            $enrolled = Enrollment::where('course_id', $group->course_id)
+                ->where('user_id', $user->id)
+                ->effective()
+                ->exists();
+
+            if ($enrolled) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

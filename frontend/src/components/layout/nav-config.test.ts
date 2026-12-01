@@ -7,6 +7,7 @@ import {
   filterNavGroups,
   isMoreNavRoute,
   isTeacherRoute,
+  isStudentRoute,
   navLabelFor,
 } from './nav-config';
 
@@ -153,5 +154,35 @@ describe('admin page titles', () => {
 
   it('humanises an unknown route instead of showing nothing', () => {
     expect(navLabelFor('/admin/some-unknown-page', 'en', ADMIN_NAV)).toBe('some unknown page');
+  });
+});
+
+/**
+ * «المكتبة» is a shared section: teachers manage documents, students browse
+ * them. One entry per role, titled consistently, and it must render inside the
+ * role-aware panel shell (not the bare public chrome) for both.
+ */
+describe('document library navigation', () => {
+  it('adds a single, ungated library entry for teachers', () => {
+    const items = TEACHER_NAV.flatMap((g) => g.items).filter((i) => i.href === '/library');
+    expect(items).toHaveLength(1);
+    expect(items[0].ar).toBe('المكتبة');
+    expect(items[0].gate).toBeFalsy();
+  });
+
+  it('adds a single library entry for students', () => {
+    const items = STUDENT_NAV.flatMap((g) => g.items).filter((i) => i.href === '/library');
+    expect(items).toHaveLength(1);
+    expect(items[0].ar).toBe('المكتبة');
+  });
+
+  it('titles the library route in both shells', () => {
+    expect(navLabelFor('/library', 'ar', TEACHER_NAV)).toBe('المكتبة');
+    expect(navLabelFor('/library', 'ar', STUDENT_NAV)).toBe('المكتبة');
+  });
+
+  it('renders the library route inside the panel shell for both roles', () => {
+    expect(isTeacherRoute('/library')).toBe(true);
+    expect(isStudentRoute('/library')).toBe(true);
   });
 });

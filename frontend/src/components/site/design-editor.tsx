@@ -342,6 +342,11 @@ export default function SiteDesignEditor({ onPreview }: { onPreview?: () => void
           <div className="space-y-1.5"><Label className="text-xs">{t('نص الدعوة', 'CTA text')}</Label><Input value={cfg.cta_text || ''} onChange={(e) => setCfg({ ...cfg, cta_text: e.target.value })} className="h-10" /></div>
           <div className="space-y-1.5"><Label className="text-xs">WhatsApp</Label><Input value={cfg.contact_whatsapp || ''} onChange={(e) => setCfg({ ...cfg, contact_whatsapp: e.target.value })} className="h-10" dir="ltr" /></div>
           <div className="space-y-1.5"><Label className="text-xs">{t('الهاتف', 'Phone')}</Label><Input value={cfg.contact_phone || ''} onChange={(e) => setCfg({ ...cfg, contact_phone: e.target.value })} className="h-10" dir="ltr" /></div>
+          <div className="space-y-1.5 sm:col-span-2">
+            <Label className="text-xs">{t('البريد العام للتواصل (اختياري)', 'Public contact email (optional)')}</Label>
+            <Input type="email" value={cfg.contact_email || ''} onChange={(e) => setCfg({ ...cfg, contact_email: e.target.value })} className="h-10" dir="ltr" placeholder="name@example.com" />
+            <p className="text-[10px] text-gray-400">{t('يظهر على صفحتك العامة فقط عند تعبئته. اتركه فارغاً لإخفاء أي بريد — بريد تسجيل دخولك لا يُنشر أبداً.', 'Shown on your public page only when you set it. Leave it empty to hide any email — your login email is never published.')}</p>
+          </div>
         </div>
       </Section>
 
