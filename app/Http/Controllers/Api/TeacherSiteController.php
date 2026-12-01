@@ -153,8 +153,9 @@ class TeacherSiteController extends Controller
                 'contact_phone' => $config['contact_phone'] ?? $tenant?->phone,
                 // Public contact email is OPT-IN: it is published only when the
                 // teacher explicitly set one. It never falls back to the login
-                // email (that would silently re-expose the private address).
-                'contact_email' => self::publicContactEmail($config),
+                // email, and a value that merely repeats the login email is
+                // suppressed too (legacy data had it copied there).
+                'contact_email' => self::publicContactEmail($config, $tenant),
             ],
         ];
     }
@@ -162,12 +163,26 @@ class TeacherSiteController extends Controller
     /**
      * Teacher-entered public contact email, published only when it is a valid
      * address. Returns null when unset — the login email is never substituted.
+     *
+     * Legacy rows had the login email copied into `contact_email`; such a value
+     * is suppressed here (and blanked by a data migration) so the private
+     * address can never leak through the public payload.
      */
-    private static function publicContactEmail(array $config): ?string
+    private static function publicContactEmail(array $config, ?Tenant $tenant = null): ?string
     {
         $email = trim((string) ($config['contact_email'] ?? ''));
 
-        return filter_var($email, FILTER_VALIDATE_EMAIL) ? $email : null;
+        if (! filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            return null;
+        }
+
+        $loginEmail = trim((string) ($tenant?->email ?? ''));
+
+        if ($loginEmail !== '' && strcasecmp($email, $loginEmail) === 0) {
+            return null;
+        }
+
+        return $email;
     }
 
     private function isSafeHttpUrl(string $url): bool
