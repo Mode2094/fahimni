@@ -53,7 +53,7 @@ class CourseController extends Controller
 
     public function show(string $id): JsonResponse
     {
-        $course = Course::with(['sections.lessons.contents'])->findOrFail($id);
+        $course = Course::with(['sections.lessons.exams', 'sections.lessons.contents'])->findOrFail($id);
 
         $this->authorize('view', $course);
 

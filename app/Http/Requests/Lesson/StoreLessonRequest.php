@@ -26,6 +26,9 @@ class StoreLessonRequest extends FormRequest
             'metadata' => 'nullable|array',
             'metadata.exercise_exam_id' => ['nullable', 'string', new TenantScopedExists('exams')],
             'metadata.exercise_position' => 'nullable|string|in:after_video,after_content',
+            'exercise_exams' => 'nullable|array|max:50',
+            'exercise_exams.*.exam_id' => ['required', 'string', new TenantScopedExists('exams')],
+            'exercise_exams.*.position' => 'nullable|string|in:after_video,after_content',
         ];
     }
 }

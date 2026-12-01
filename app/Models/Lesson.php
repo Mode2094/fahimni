@@ -59,6 +59,19 @@ class Lesson extends Model
     }
 
     /**
+     * Exams attached inside this lesson. Many per lesson; the teacher-defined
+     * pivot order is the display order. Same exam engine as a standalone exam —
+     * never a duplicated score.
+     */
+    public function exams(): BelongsToMany
+    {
+        return $this->belongsToMany(Exam::class, 'lesson_exams', 'lesson_id', 'exam_id')
+            ->withPivot(['position', 'sort_order'])
+            ->withTimestamps()
+            ->orderBy('lesson_exams.sort_order');
+    }
+
+    /**
      * Library documents attached inside this lesson. Many per lesson; the
      * pivot order is the display order.
      */

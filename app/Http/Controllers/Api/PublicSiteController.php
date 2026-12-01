@@ -596,57 +596,78 @@ class PublicSiteController extends Controller
             return $payload;
         });
 
-        // A video lesson may carry one attached exercise. It is the SAME exam
-        // engine as a standalone exam (one attempt system, one grading system),
-        // never a duplicated score. Unpublished exams are never exposed, and a
-        // foreign-tenant exam id can never be reached (tenant scope + explicit
-        // match on the exam's tenant).
-        $exercise = null;
-        $attachedExamId = $lesson->metadata['exercise_exam_id'] ?? null;
+        // A lesson may carry several attached exams (the teacher-defined order
+        // lives on the lesson_exams pivot). They are the SAME exam engine as a
+        // standalone exam (one attempt system, one grading system), never a
+        // duplicated score. Unpublished exams are never exposed to a student,
+        // and a foreign-tenant exam id can never be reached (tenant scope +
+        // explicit match on the exam's tenant).
+        $linkedExams = [];
 
-        if ($attachedExamId && $user) {
-            $exam = Exam::where('id', $attachedExamId)
-                ->where('tenant_id', $course->tenant_id)
-                ->withCount('questions')
-                ->first();
-
-            if ($exam && ($exam->is_published || $isOwner)) {
-                $attempts = ExamAttempt::where('exam_id', $exam->id)
-                    ->where('user_id', $user->id)
-                    ->where('status', 'submitted')
-                    ->orderByDesc('created_at')
-                    ->get(['id', 'score', 'total_points', 'percentage', 'passed', 'needs_review']);
-
-                $used = $attempts->count();
-                $attemptsLeft = $exam->max_attempts > 0 ? max(0, $exam->max_attempts - $used) : -1;
-                $best = $attempts->max('percentage');
-                $last = $attempts->first();
-
-                $exercise = [
-                    'exam_id' => $exam->id,
-                    'title' => $exam->title,
-                    'description' => $exam->description,
-                    'questions_count' => (int) $exam->questions_count,
-                    'duration_minutes' => $exam->duration_minutes,
-                    'pass_mark_percent' => (float) $exam->pass_mark_percent,
-                    // The client hides every pass-mark / pass-fail indicator for
-                    // an ungraded exercise (assessment_mode = practice, or a
-                    // worksheet created without a pass mark).
-                    'assessment_mode' => $exam->assessment_mode ?? 'graded',
-                    'has_pass_mark' => $exam->hasPassMark(),
-                    'is_ungraded' => $exam->isUngraded(),
-                    'max_attempts' => $exam->max_attempts,
-                    'attempts_used' => $used,
-                    'attempts_left' => $attemptsLeft,
-                    'best_percentage' => $best !== null ? (float) $best : null,
-                    'position' => $lesson->metadata['exercise_position'] ?? 'after_video',
-                    'last' => $last ? [
-                        'percentage' => (float) $last->percentage,
-                        'passed' => (bool) $last->passed,
-                        'needs_review' => (bool) $last->needs_review,
-                    ] : null,
-                ];
+        if ($user) {
+            foreach ($lesson->exams()->withCount('questions')->get() as $linked) {
+                if ($linked->tenant_id === $course->tenant_id) {
+                    $linkedExams[] = ['exam' => $linked, 'position' => $linked->pivot->position ?? 'after_video'];
+                }
             }
+
+            // Legacy fallback: a lesson whose single attached exercise still
+            // lives only in metadata (un-migrated data). Remove once no such
+            // pointer remains.
+            if (empty($linkedExams)) {
+                $legacyId = $lesson->metadata['exercise_exam_id'] ?? null;
+                $legacyExam = $legacyId
+                    ? Exam::where('id', $legacyId)->where('tenant_id', $course->tenant_id)->withCount('questions')->first()
+                    : null;
+
+                if ($legacyExam) {
+                    $linkedExams[] = ['exam' => $legacyExam, 'position' => $lesson->metadata['exercise_position'] ?? 'after_video'];
+                }
+            }
+        }
+
+        $exercises = [];
+
+        foreach ($linkedExams as ['exam' => $exam, 'position' => $position]) {
+            if (! $exam->is_published && ! $isOwner) {
+                continue;
+            }
+
+            $attempts = ExamAttempt::where('exam_id', $exam->id)
+                ->where('user_id', $user->id)
+                ->where('status', 'submitted')
+                ->orderByDesc('created_at')
+                ->get(['id', 'score', 'total_points', 'percentage', 'passed', 'needs_review']);
+
+            $used = $attempts->count();
+            $attemptsLeft = $exam->max_attempts > 0 ? max(0, $exam->max_attempts - $used) : -1;
+            $best = $attempts->max('percentage');
+            $last = $attempts->first();
+
+            $exercises[] = [
+                'exam_id' => $exam->id,
+                'title' => $exam->title,
+                'description' => $exam->description,
+                'questions_count' => (int) $exam->questions_count,
+                'duration_minutes' => $exam->duration_minutes,
+                'pass_mark_percent' => (float) $exam->pass_mark_percent,
+                // The client hides every pass-mark / pass-fail indicator for
+                // an ungraded exercise (assessment_mode = practice, or a
+                // worksheet created without a pass mark).
+                'assessment_mode' => $exam->assessment_mode ?? 'graded',
+                'has_pass_mark' => $exam->hasPassMark(),
+                'is_ungraded' => $exam->isUngraded(),
+                'max_attempts' => $exam->max_attempts,
+                'attempts_used' => $used,
+                'attempts_left' => $attemptsLeft,
+                'best_percentage' => $best !== null ? (float) $best : null,
+                'position' => $position,
+                'last' => $last ? [
+                    'percentage' => (float) $last->percentage,
+                    'passed' => (bool) $last->passed,
+                    'needs_review' => (bool) $last->needs_review,
+                ] : null,
+            ];
         }
 
         return response()->json([
@@ -662,7 +683,10 @@ class PublicSiteController extends Controller
             'preview' => $isOwner,
             'enrollment_id' => $enrollment?->id,
             'contents' => $contents,
-            'exercise' => $exercise,
+            // `exercises` is the ordered list; `exercise` stays as the first one
+            // for older clients.
+            'exercise' => $exercises[0] ?? null,
+            'exercises' => $exercises,
         ]);
     }
 

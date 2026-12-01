@@ -113,6 +113,17 @@ class Exam extends Model
     }
 
     /**
+     * Lessons this exam is attached to. An exam attached to a lesson is
+     * delivered inside that lesson, so a student never sees it twice (once in
+     * the lesson and once in the course exam list).
+     */
+    public function lessons(): BelongsToMany
+    {
+        return $this->belongsToMany(Lesson::class, 'lesson_exams', 'exam_id', 'lesson_id')
+            ->withTimestamps();
+    }
+
+    /**
      * Groups this exam is restricted to. Empty = visible to everyone enrolled
      * in the course.
      */

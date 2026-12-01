@@ -28,6 +28,7 @@ class LessonController extends Controller
         $isStaff = $this->isTenantStaff($request);
 
         $lessons = Lesson::withCount('contents')
+            ->with('exams')
             ->when($request->filled('section_id'), fn ($q) => $q->where('section_id', $request->section_id))
             ->when(
                 ! $isStaff,
@@ -64,7 +65,7 @@ class LessonController extends Controller
 
     public function show(string $id): JsonResponse
     {
-        $lesson = Lesson::with(['contents'])->findOrFail($id);
+        $lesson = Lesson::with(['contents', 'exams'])->findOrFail($id);
 
         $this->authorize('view', $lesson);
 
@@ -78,6 +79,7 @@ class LessonController extends Controller
         $this->authorize('create', Lesson::class);
 
         $validated = $request->validated();
+        unset($validated['exercise_exams']);
         $lesson = DB::transaction(function () use ($validated) {
             $section = Section::whereKey($validated['section_id'])->lockForUpdate()->firstOrFail();
             $validated['sort_order'] ??= (Lesson::where('section_id', $section->id)->max('sort_order') ?? 0) + 1;
@@ -89,9 +91,10 @@ class LessonController extends Controller
         }, attempts: 3);
 
         $this->syncContent($lesson, $request);
+        $this->syncExercises($lesson, $request);
 
         return response()->json([
-            'lesson' => new LessonResource($lesson->fresh()->load('contents')),
+            'lesson' => new LessonResource($lesson->fresh()->load(['contents', 'exams'])),
         ], 201);
     }
 
@@ -112,6 +115,9 @@ class LessonController extends Controller
             'metadata' => 'nullable|array',
             'metadata.exercise_exam_id' => ['nullable', 'string', new TenantScopedExists('exams')],
             'metadata.exercise_position' => 'nullable|string|in:after_video,after_content',
+            'exercise_exams' => 'nullable|array|max:50',
+            'exercise_exams.*.exam_id' => ['required', 'string', new TenantScopedExists('exams')],
+            'exercise_exams.*.position' => 'nullable|string|in:after_video,after_content',
         ]);
 
         // Merge metadata instead of replacing it so attaching an exercise never
@@ -119,6 +125,8 @@ class LessonController extends Controller
         if (array_key_exists('metadata', $validated) && is_array($validated['metadata'])) {
             $validated['metadata'] = array_merge($lesson->metadata ?? [], $validated['metadata']);
         }
+
+        unset($validated['exercise_exams']);
 
         if (array_key_exists('sort_order', $validated)) {
             DB::transaction(function () use ($lesson, $validated) {
@@ -133,9 +141,53 @@ class LessonController extends Controller
             $this->syncContent($lesson, $request);
         }
 
+        $this->syncExercises($lesson, $request);
+
         return response()->json([
-            'lesson' => new LessonResource($lesson->fresh()->load('contents')),
+            'lesson' => new LessonResource($lesson->fresh()->load(['contents', 'exams'])),
         ]);
+    }
+
+    /**
+     * Keep the lesson↔exam links in sync. The teacher defines the order by the
+     * array order; each link also carries a display position. A legacy client
+     * that still sends the single metadata pointer is honoured for
+     * backward compatibility.
+     */
+    private function syncExercises(Lesson $lesson, Request $request): void
+    {
+        if ($request->has('exercise_exams')) {
+            $rows = $request->input('exercise_exams');
+        } elseif ($request->has('metadata.exercise_exam_id')) {
+            $examId = $request->input('metadata.exercise_exam_id');
+            $rows = $examId ? [[
+                'exam_id' => $examId,
+                'position' => $request->input('metadata.exercise_position') ?? 'after_video',
+            ]] : [];
+        } else {
+            return;
+        }
+
+        if (! is_array($rows)) {
+            return;
+        }
+
+        $sync = [];
+
+        foreach (array_values($rows) as $index => $row) {
+            $examId = is_array($row) ? ($row['exam_id'] ?? null) : null;
+
+            if (! $examId) {
+                continue;
+            }
+
+            $sync[$examId] = [
+                'position' => ($row['position'] ?? 'after_video') === 'after_content' ? 'after_content' : 'after_video',
+                'sort_order' => $index,
+            ];
+        }
+
+        $lesson->exams()->sync($sync);
     }
 
     public function reorder(Request $request): JsonResponse

@@ -18,7 +18,7 @@ class SectionController extends Controller
 
     public function index(Request $request): JsonResponse
     {
-        $sections = Section::with(['lessons.contents.video', 'lessons.contents.text', 'lessons.contents.file', 'lessons.contents.liveSession'])
+        $sections = Section::with(['lessons.exams', 'lessons.contents.video', 'lessons.contents.text', 'lessons.contents.file', 'lessons.contents.liveSession'])
             ->withCount('lessons')
             ->when(! $this->isTenantStaff($request), function ($q) use ($request) {
                 $enrolledCourseIds = Enrollment::where('user_id', $request->user()->id)
@@ -38,7 +38,7 @@ class SectionController extends Controller
 
     public function show(string $id): JsonResponse
     {
-        $section = Section::with(['lessons.contents'])->findOrFail($id);
+        $section = Section::with(['lessons.contents', 'lessons.exams'])->findOrFail($id);
 
         $this->authorize('view', $section);
 
