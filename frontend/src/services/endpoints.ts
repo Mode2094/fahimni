@@ -222,8 +222,9 @@ export type LibraryFileItem = {
  */
 export const libraryApi = {
   list: (params: { q?: string; category?: string; course_id?: string; sort?: string; dir?: string } = {}) =>
-    api.get<{ files: LibraryFileItem[]; can_manage: boolean }>('/library/files', { params }).then(r => r.data),
-  categories: () => api.get<{ categories: string[] }>('/library/categories').then(r => r.data.categories),
+    api.get<{ files: LibraryFileItem[]; can_manage: boolean }>('/library/files', { params })
+      .then(r => ({ files: r.data.files ?? [], can_manage: !!r.data.can_manage })),
+  categories: () => api.get<{ categories: string[] }>('/library/categories').then(r => r.data.categories ?? []),
   upload: (
     file: File,
     meta: { title?: string; category?: string } = {},
@@ -247,9 +248,9 @@ export const libraryApi = {
   assignGroups: (id: string, groupIds: string[]) =>
     api.put<{ file: LibraryFileItem }>(`/library/files/${id}/groups`, { group_ids: groupIds }).then(r => r.data.file),
   lessonFiles: (lessonId: string) =>
-    api.get<{ files: LibraryFileItem[] }>(`/lessons/${lessonId}/library-files`).then(r => r.data.files),
+    api.get<{ files: LibraryFileItem[] }>(`/lessons/${lessonId}/library-files`).then(r => r.data.files ?? []),
   attachToLesson: (lessonId: string, fileIds: string[]) =>
-    api.post<{ files: LibraryFileItem[] }>(`/lessons/${lessonId}/library-files`, { file_ids: fileIds }).then(r => r.data.files),
+    api.post<{ files: LibraryFileItem[] }>(`/lessons/${lessonId}/library-files`, { file_ids: fileIds }).then(r => r.data.files ?? []),
   detachFromLesson: (lessonId: string, fileId: string) =>
     api.delete<{ message: string }>(`/lessons/${lessonId}/library-files/${fileId}`).then(r => r.data),
 };
