@@ -286,17 +286,16 @@ class ExamAttemptController extends Controller
     }
 
     /**
-     * Shared, tenant-scoped context for teacher result screens. Lesson links are
-     * stored in lesson metadata so no duplicate exercise/attempt relation exists.
+     * Shared, tenant-scoped context for teacher result screens. Lesson links
+     * live on the lesson_exams pivot so no duplicate exercise/attempt relation
+     * exists.
      */
     private function examContext(Exam $exam): array
     {
         $exam->loadMissing(['course', 'section']);
-        $lessons = Lesson::withoutTenant()
-            ->where('tenant_id', $exam->tenant_id)
-            ->where('metadata->exercise_exam_id', $exam->id)
-            ->orderBy('sort_order')
-            ->get(['id', 'title'])
+        $lessons = $exam->lessons()
+            ->orderBy('lessons.sort_order')
+            ->get(['lessons.id', 'lessons.title'])
             ->map(fn (Lesson $lesson) => ['id' => $lesson->id, 'title' => $lesson->title])
             ->values();
 

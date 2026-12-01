@@ -405,7 +405,9 @@ export default function LearnPage({ params }: { params: Promise<{ id: string }> 
   const liveContent = content?.contents?.find((c: any) => c.content_type === 'live');
   const textContent = content?.contents?.find((c: any) => c.content_type === 'text');
   const fileContent = content?.contents?.find((c: any) => c.content_type === 'file');
-  const exercise = content?.exercise;
+  const exercises: any[] = Array.isArray(content?.exercises) && content.exercises.length
+    ? content.exercises
+    : (content?.exercise ? [content.exercise] : []);
   // الملاحظات/العلامات المرجعية: القفز الزمني ممكن فقط عبر المشغّل المحمي
   // (عنصر <video> أصلي) — لا الفيديو الخارجي (YouTube/Vimeo) الذي لا نتحكّم به.
   const notesVideoId = videoContent?.video?.id ?? videoContent?.id ?? null;
@@ -782,9 +784,9 @@ export default function LearnPage({ params }: { params: Promise<{ id: string }> 
                   ) : (
                     <div className="flex items-center gap-3 p-4 rounded-xl bg-white border"><FileText className="h-6 w-6 text-green-500" /><span className="font-medium">{locale === 'ar' ? 'درس نصي' : 'Text lesson'}</span></div>
                   )}
-                  {exercise && exercise.position !== 'after_content' && (
-                    pageBlurred ? null : <ExerciseCard exercise={exercise} preview={preview} />
-                  )}
+                  {exercises.filter((ex) => ex.position !== 'after_content').map((ex) => (
+                    pageBlurred ? null : <ExerciseCard key={ex.exam_id} exercise={ex} preview={preview} />
+                  ))}
                   {textContent?.text?.body && (
                     <div className={`bg-white border rounded-2xl leading-relaxed whitespace-pre-wrap select-none ${contentFs ? 'max-w-3xl w-full mx-auto p-6 sm:p-10 text-lg' : 'p-6 sm:p-8'}`} onCopy={(e) => e.preventDefault()}>{textContent.text.body}</div>
                   )}
@@ -845,9 +847,9 @@ export default function LearnPage({ params }: { params: Promise<{ id: string }> 
                       {locale === 'ar' ? 'أكملت هذا الدرس — أحسنت!' : 'You completed this lesson — well done!'}
                     </div>
                   )}
-                  {exercise && exercise.position === 'after_content' && (
-                    pageBlurred ? null : <ExerciseCard exercise={exercise} preview={preview} />
-                  )}
+                  {exercises.filter((ex) => ex.position === 'after_content').map((ex) => (
+                    pageBlurred ? null : <ExerciseCard key={ex.exam_id} exercise={ex} preview={preview} />
+                  ))}
                   {!preview && !pageBlurred && (
                     <LessonNotesPanel
                       lessonId={active.id}

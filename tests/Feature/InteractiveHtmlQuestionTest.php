@@ -410,7 +410,7 @@ class InteractiveHtmlQuestionTest extends TenantTestCase
 
         $question = $this->interactive($tenant, ['mode' => 'manual']);
         $exam = $this->examWith($tenant, $course, $section, [[$question, 10]]);
-        Lesson::create([
+        $lesson = Lesson::create([
             'id' => UuidV7::generate(),
             'tenant_id' => $tenant->id,
             'section_id' => $section->id,
@@ -418,8 +418,9 @@ class InteractiveHtmlQuestionTest extends TenantTestCase
             'lesson_type' => 'video',
             'sort_order' => 1,
             'is_published' => true,
-            'metadata' => ['exercise_exam_id' => $exam->id, 'exercise_position' => 'after_video'],
+            'metadata' => [],
         ]);
+        $lesson->exams()->attach($exam->id, ['position' => 'after_video', 'sort_order' => 0]);
 
         $studentHeaders = $this->authHeaders($student, $tenant);
         $start = $this->withHeaders($studentHeaders)->postJson("/api/v1/exams/{$exam->id}/attempt");

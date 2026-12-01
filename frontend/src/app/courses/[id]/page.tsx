@@ -40,7 +40,7 @@ import { plural, formatDuration } from '@/lib/ar-format';
 
 const API = process.env.NEXT_PUBLIC_API_URL || '/api/v1';
 
-const EMPTY_LESSON = { title: '', is_free_preview: false, kind: 'lesson', exercise_exam_id: '', exercise_position: 'after_video' };
+const EMPTY_LESSON = { title: '', is_free_preview: false, kind: 'lesson', exercise_exams: [] as { exam_id: string; position: string }[] };
 
 export default function CourseDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -193,24 +193,36 @@ export default function CourseDetailPage({ params }: { params: Promise<{ id: str
     setLesTarget(l); setLesSection(l.section_id);
     setLes({
       title: l.title || '', is_free_preview: !!l.is_free_preview, kind: 'lesson',
-      exercise_exam_id: l.metadata?.exercise_exam_id || '',
-      exercise_position: l.metadata?.exercise_position || 'after_video',
+      exercise_exams: (l.exercises || []).map((e: any) => ({
+        exam_id: e.exam_id,
+        position: e.position === 'after_content' ? 'after_content' : 'after_video',
+      })),
     });
     setLesOpen(true);
     resetContentForm();
     loadLesContents(l.id);
   };
+  const addExerciseExam = () => setLes((s: any) => ({ ...s, exercise_exams: [...(s.exercise_exams || []), { exam_id: '', position: 'after_video' }] }));
+  const removeExerciseExam = (idx: number) => setLes((s: any) => ({ ...s, exercise_exams: (s.exercise_exams || []).filter((_: any, i: number) => i !== idx) }));
+  const patchExerciseExam = (idx: number, patch: any) => setLes((s: any) => ({ ...s, exercise_exams: (s.exercise_exams || []).map((r: any, i: number) => (i === idx ? { ...r, ...patch } : r)) }));
+  const moveExerciseExam = (idx: number, dir: number) => setLes((s: any) => {
+    const arr = [...(s.exercise_exams || [])];
+    const j = idx + dir;
+    if (j < 0 || j >= arr.length) return s;
+    [arr[idx], arr[j]] = [arr[j], arr[idx]];
+    return { ...s, exercise_exams: arr };
+  });
   const saveLesson = async () => {
     if (!les.title.trim()) { toast.error(t('أدخل عنوان الدرس', 'Enter lesson title')); return; }
     try {
       const body: any = { section_id: lesSection, title: les.title, is_free_preview: les.is_free_preview };
-      // Only a video lesson can carry an attached exercise; the id is the SAME
+      // Only a video lesson can carry attached exercises; each id is the SAME
       // exam engine used everywhere else, so no separate grading system exists.
+      // The array order is the teacher-defined display order.
       if (lesTarget && isVideoLesson(lesTarget)) {
-        body.metadata = {
-          exercise_exam_id: les.exercise_exam_id || null,
-          exercise_position: les.exercise_position || 'after_video',
-        };
+        body.exercise_exams = (les.exercise_exams || [])
+          .filter((row: any) => row.exam_id)
+          .map((row: any) => ({ exam_id: row.exam_id, position: row.position || 'after_video' }));
       }
       const res = await fetch(`${API}/lessons${lesTarget ? `/${lesTarget.id}` : ''}`, { method: lesTarget ? 'PUT' : 'POST', headers: headers(), body: JSON.stringify(body) });
       if (!res.ok) throw new Error();
@@ -1187,34 +1199,42 @@ export default function CourseDetailPage({ params }: { params: Promise<{ id: str
               <p className="text-xs text-gray-400 bg-slate-50 rounded-xl p-3">{t('احفظ الدرس أولاً ثم افتحه لإضافة المحتوى (فيديو، PDF، صوت، نص، ملفات)', 'Save the lesson first, then open it to add content (video, PDF, audio, text, files)')}</p>
             )}
 
-            {/* ربط تمرين بدرس الفيديو — نفس محرك الاختبارات بلا درجات مكررة */}
+            {/* ربط تمارين بدرس الفيديو — نفس محرك الاختبارات بلا درجات مكررة */}
             {lesTarget && isVideoLesson(lesTarget) && (
               <div className="space-y-3 border-t pt-4">
                 <div className="flex items-center gap-2">
                   <ClipboardList className="h-4 w-4 text-violet-600" />
-                  <p className="text-sm font-bold">{t('تمرين مرتبط بالدرس', 'Exercise attached to lesson')}</p>
+                  <p className="text-sm font-bold">{t('تمارين مرتبطة بالدرس', 'Exercises attached to lesson')}</p>
                 </div>
-                <p className="text-[11px] text-gray-400">{t('اربط اختباراً ليتدرّب الطالب بعد مشاهدة الفيديو. يُستخدم نفس نظام المحاولات والتصحيح — بلا نظام درجات مكرر.', 'Attach an exam so the student practises after the video. The same attempt & grading engine is used — no duplicated scores.')}</p>
-                <div className="grid sm:grid-cols-2 gap-3">
-                  <div className="space-y-1.5">
-                    <Label className="text-xs">{t('الاختبار', 'Exam')}</Label>
-                    <select value={les.exercise_exam_id || ''} onChange={(e) => setLes({ ...les, exercise_exam_id: e.target.value })} className="h-10 w-full rounded-xl border bg-background px-3 text-sm">
-                      <option value="">{t('بدون تمرين', 'No exercise')}</option>
-                      {exams.map((e: any) => <option key={e.id} value={e.id}>{e.title}{e.is_published ? '' : ` (${t('مسودة', 'draft')})`}</option>)}
-                    </select>
-                  </div>
-                  {les.exercise_exam_id && (
-                    <div className="space-y-1.5">
-                      <Label className="text-xs">{t('الموضع', 'Position')}</Label>
-                      <select value={les.exercise_position} onChange={(e) => setLes({ ...les, exercise_position: e.target.value })} className="h-10 w-full rounded-xl border bg-background px-3 text-sm">
-                        <option value="after_video">{t('أسفل الفيديو مباشرة', 'Right below the video')}</option>
-                        <option value="after_content">{t('بعد كل محتوى الدرس', 'After all lesson content')}</option>
-                      </select>
+                <p className="text-[11px] text-gray-400">{t('اربط اختباراً أو أكثر ليتدرّب الطالب بعد مشاهدة الفيديو، بالترتيب الذي تحدده. يُستخدم نفس نظام المحاولات والتصحيح — بلا نظام درجات مكرر.', 'Attach one or more exams so the student practises after the video, in the order you set. The same attempt & grading engine is used — no duplicated scores.')}</p>
+                {(les.exercise_exams || []).map((row: any, idx: number) => (
+                  <div key={idx} className="grid gap-2 rounded-xl border bg-slate-50/60 p-3 sm:grid-cols-[1fr_auto]">
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      <div className="space-y-1.5">
+                        <Label className="text-xs">{t('الاختبار', 'Exam')}</Label>
+                        <select value={row.exam_id || ''} onChange={(e) => patchExerciseExam(idx, { exam_id: e.target.value })} className="h-10 w-full rounded-xl border bg-background px-3 text-sm">
+                          <option value="">{t('اختر اختباراً', 'Choose an exam')}</option>
+                          {exams.map((e: any) => <option key={e.id} value={e.id}>{e.title}{e.is_published ? '' : ` (${t('مسودة', 'draft')})`}</option>)}
+                        </select>
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label className="text-xs">{t('الموضع', 'Position')}</Label>
+                        <select value={row.position || 'after_video'} onChange={(e) => patchExerciseExam(idx, { position: e.target.value })} className="h-10 w-full rounded-xl border bg-background px-3 text-sm">
+                          <option value="after_video">{t('أسفل الفيديو مباشرة', 'Right below the video')}</option>
+                          <option value="after_content">{t('بعد كل محتوى الدرس', 'After all lesson content')}</option>
+                        </select>
+                      </div>
                     </div>
-                  )}
-                </div>
-                {les.exercise_exam_id && !exams.find((e: any) => e.id === les.exercise_exam_id)?.is_published && (
-                  <p className="text-[11px] text-amber-600">{t('الاختبار مسودة — لن يظهر للطالب حتى تنشره.', 'The exam is a draft — students will not see it until you publish it.')}</p>
+                    <div className="flex items-end gap-1">
+                      <Button type="button" variant="ghost" size="icon" className="h-9 w-9" disabled={idx === 0} onClick={() => moveExerciseExam(idx, -1)} aria-label={t('تحريك لأعلى', 'Move up')}><ArrowUp className="h-4 w-4" /></Button>
+                      <Button type="button" variant="ghost" size="icon" className="h-9 w-9" disabled={idx === (les.exercise_exams || []).length - 1} onClick={() => moveExerciseExam(idx, 1)} aria-label={t('تحريك لأسفل', 'Move down')}><ArrowDown className="h-4 w-4" /></Button>
+                      <Button type="button" variant="ghost" size="icon" className="h-9 w-9 text-red-500" onClick={() => removeExerciseExam(idx)} aria-label={t('حذف التمرين', 'Remove exercise')}><Trash2 className="h-4 w-4" /></Button>
+                    </div>
+                  </div>
+                ))}
+                <Button type="button" variant="outline" size="sm" className="gap-1.5 rounded-full text-xs" onClick={addExerciseExam}><Plus className="h-3.5 w-3.5" />{t('إضافة اختبار', 'Add exam')}</Button>
+                {(les.exercise_exams || []).some((r: any) => r.exam_id && !exams.find((e: any) => e.id === r.exam_id)?.is_published) && (
+                  <p className="text-[11px] text-amber-600">{t('أحد الاختبارات مسودة — لن يظهر للطالب حتى تنشره.', 'One of the exams is a draft — students will not see it until you publish it.')}</p>
                 )}
               </div>
             )}

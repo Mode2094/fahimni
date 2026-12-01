@@ -278,7 +278,7 @@ class ContentDuplicator
             $metadata['exercise_exam_id'] = $examMap[$metadata['exercise_exam_id']];
         }
 
-        return Lesson::create([
+        $lesson = Lesson::create([
             'id' => UuidV7::generate(),
             'tenant_id' => $source->tenant_id,
             'section_id' => $sectionId,
@@ -291,6 +291,22 @@ class ContentDuplicator
             'lesson_type' => $source->lesson_type,
             'metadata' => $metadata,
         ]);
+
+        // المراجع: نسخ روابط تمارين الدرس لتشير إلى نسخ الاختبارات الجديدة
+        // داخل نفس الكورس، لا إلى اختبارات الكورس الأصلي.
+        $links = DB::table('lesson_exams')
+            ->where('lesson_id', $source->id)
+            ->orderBy('sort_order')
+            ->get();
+
+        foreach ($links as $link) {
+            $lesson->exams()->attach($examMap[$link->exam_id] ?? $link->exam_id, [
+                'position' => $link->position,
+                'sort_order' => $link->sort_order,
+            ]);
+        }
+
+        return $lesson;
     }
 
     private function copyLessonContents(Lesson $source, Lesson $target, array &$report): void

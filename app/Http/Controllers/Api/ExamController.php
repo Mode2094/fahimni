@@ -39,6 +39,10 @@ class ExamController extends Controller
                 ! $this->isTenantStaff($request),
                 fn ($q) => $q
                     ->where('is_published', true)
+                    // An exam attached to a lesson is delivered inside that
+                    // lesson, so it is hidden from the standalone course list —
+                    // the student must never see the same exam twice.
+                    ->whereDoesntHave('lessons')
                     // Exams shared to specific course groups are hidden from
                     // students who are not members of those groups.
                     ->visibleToStudent($request->user()->id)
