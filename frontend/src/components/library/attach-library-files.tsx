@@ -60,7 +60,7 @@ export default function AttachLibraryFiles({ lessonId }: { lessonId: string }) {
         <p className="text-sm font-bold">{t('ملفات من المكتبة', 'Files from the library')}</p>
       </div>
       <p className="text-[11px] text-gray-400">
-        {t('أرفق عدة ملفات PDF داخل الدرس — يراها الطالب داخل المشغّل المحمي بالعلامة المائية.', 'Attach several PDFs to the lesson — students see them in the protected, watermarked viewer.')}
+        {t('أرفق عدة ملفات PDF داخل الدرس — يفتحها الطالب داخل المشغّل المحمي بالعلامة المائية. الملف غير المشترك مع كورس أو مجموعة يظهر لطلاب هذا الدرس.', 'Attach several PDFs to the lesson — students open them in the protected, watermarked viewer. A file not shared with a course or group is shown to this lesson’s students.')}
       </p>
 
       {loading ? (
@@ -186,6 +186,7 @@ function LibraryPicker({
           ) : (
             visible.map((file) => {
               const already = attachedIds.includes(file.id);
+              const shared = (file.course_ids?.length ?? 0) > 0 || (file.group_ids?.length ?? 0) > 0;
               return (
                 <label key={file.id} className={`flex items-center gap-2 rounded-xl border p-3 text-sm ${already ? 'opacity-60' : ''}`}>
                   <input
@@ -197,6 +198,9 @@ function LibraryPicker({
                   />
                   <FileText className="h-4 w-4 shrink-0 text-gray-500" />
                   <span className="min-w-0 flex-1 truncate">{file.title}</span>
+                  <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] ${shared ? 'bg-indigo-50 text-indigo-600' : 'bg-teal-50 text-teal-700'}`}>
+                    {shared ? t('مشترك', 'Shared') : t('لطلاب الدرس', 'Lesson students')}
+                  </span>
                   {file.category && <span className="shrink-0 text-[10px] text-gray-400">{file.category}</span>}
                 </label>
               );

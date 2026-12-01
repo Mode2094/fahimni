@@ -73,17 +73,31 @@ class LibraryFile extends Model
 
     /**
      * Files a student may see: shared with a course they are enrolled in, or
-     * with a group they belong to. Enrollment validity is re-checked when the
-     * file is actually served (LibraryFileProtectionService::canAccess).
+     * with a group they belong to; or attached to a lesson they may open when
+     * the file carries no explicit share. Explicit shares stay authoritative,
+     * so a group-scoped document is never widened by a lesson attachment.
+     * Enrollment validity is re-checked when the file is actually served
+     * (FileProtectionService::canAccessLibraryFile).
      */
     public function scopeVisibleToStudent(Builder $query, string $userId): void
     {
         $query->where(function (Builder $q) use ($userId) {
-            $q->whereHas('courses', function (Builder $c) use ($userId) {
-                $c->whereHas('enrollments', function (Builder $e) use ($userId) {
-                    $e->where('user_id', $userId)->effective();
-                });
-            })->orWhereHas('groups.members', fn (Builder $m) => $m->where('users.id', $userId));
+            $q->where(function (Builder $shared) use ($userId) {
+                $shared->whereHas('courses', function (Builder $c) use ($userId) {
+                    $c->whereHas('enrollments', function (Builder $e) use ($userId) {
+                        $e->where('user_id', $userId)->effective();
+                    });
+                })->orWhereHas('groups.members', fn (Builder $m) => $m->where('users.id', $userId));
+            })->orWhere(function (Builder $attached) use ($userId) {
+                $attached->whereDoesntHave('courses')
+                    ->whereDoesntHave('groups')
+                    ->whereHas('lessons', function (Builder $l) use ($userId) {
+                        $l->visibleToStudent($userId)
+                            ->whereHas('section.course.enrollments', function (Builder $e) use ($userId) {
+                                $e->where('user_id', $userId)->effective();
+                            });
+                    });
+            });
         });
     }
 }

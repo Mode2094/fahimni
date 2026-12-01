@@ -216,6 +216,122 @@ class LibraryFilesTest extends TenantTestCase
         $res->assertOk()->assertJsonCount(2, 'files');
     }
 
+    public function test_a_file_attached_to_a_lesson_is_readable_by_that_lessons_students(): void
+    {
+        Storage::fake('local');
+
+        $teacher = $this->makeUser();
+        $student = $this->makeUser();
+        $stranger = $this->makeUser();
+        $tenant = $this->makeTenant();
+        $this->attachToTenant($teacher, $tenant, 'teacher');
+        $this->attachToTenant($student, $tenant, 'student');
+        $this->attachToTenant($stranger, $tenant, 'student');
+        $this->attachSubscription($tenant);
+
+        $course = $this->makeCourse($tenant);
+        $lesson = $this->makeLesson($tenant, $course);
+        $this->enroll($tenant, $student, $course);
+
+        $id = $this->uploadPdf($teacher, $tenant)->json('file.id');
+        $this->postJson('/api/v1/lessons/'.$lesson->id.'/library-files', ['file_ids' => [$id]], $this->authHeaders($teacher, $tenant))->assertOk();
+
+        // The enrolled student may open it, and it shows in the library and in
+        // the lesson's own file list (so the player never renders a dead card).
+        $this->getJson('/api/v1/library/files', $this->authHeaders($student, $tenant))
+            ->assertOk()->assertJsonCount(1, 'files');
+        $this->getJson('/api/v1/library/files/'.$id.'/ticket', $this->authHeaders($student, $tenant))->assertOk();
+        $this->getJson('/api/v1/lessons/'.$lesson->id.'/library-files', $this->authHeaders($student, $tenant))
+            ->assertOk()->assertJsonCount(1, 'files');
+
+        // A student who is not enrolled stays out.
+        $this->getJson('/api/v1/library/files', $this->authHeaders($stranger, $tenant))
+            ->assertOk()->assertJsonCount(0, 'files');
+        $this->getJson('/api/v1/library/files/'.$id.'/ticket', $this->authHeaders($stranger, $tenant))->assertStatus(403);
+    }
+
+    public function test_a_group_shared_file_is_not_widened_by_a_lesson_attachment(): void
+    {
+        Storage::fake('local');
+
+        $teacher = $this->makeUser();
+        $member = $this->makeUser();
+        $other = $this->makeUser();
+        $tenant = $this->makeTenant();
+        $this->attachToTenant($teacher, $tenant, 'teacher');
+        $this->attachToTenant($member, $tenant, 'student');
+        $this->attachToTenant($other, $tenant, 'student');
+        $this->attachSubscription($tenant);
+
+        $course = $this->makeCourse($tenant);
+        $lesson = $this->makeLesson($tenant, $course);
+        $this->enroll($tenant, $member, $course);
+        $this->enroll($tenant, $other, $course);
+
+        $group = CourseGroup::create([
+            'id' => UuidV7::generate(),
+            'tenant_id' => $tenant->id,
+            'course_id' => $course->id,
+            'name' => 'شعبة أ',
+            'sort_order' => 0,
+            'is_active' => true,
+        ]);
+        $group->members()->attach($member->id);
+
+        $id = $this->uploadPdf($teacher, $tenant)->json('file.id');
+        $this->putJson('/api/v1/library/files/'.$id.'/groups', ['group_ids' => [$group->id]], $this->authHeaders($teacher, $tenant))->assertOk();
+        $this->postJson('/api/v1/lessons/'.$lesson->id.'/library-files', ['file_ids' => [$id]], $this->authHeaders($teacher, $tenant))->assertOk();
+
+        // Explicit share stays authoritative: the lesson attachment does NOT
+        // leak a group-scoped document to every enrolled student.
+        $this->getJson('/api/v1/library/files/'.$id.'/ticket', $this->authHeaders($member, $tenant))->assertOk();
+        $this->getJson('/api/v1/library/files/'.$id.'/ticket', $this->authHeaders($other, $tenant))->assertStatus(403);
+        $this->getJson('/api/v1/library/files', $this->authHeaders($other, $tenant))
+            ->assertOk()->assertJsonCount(0, 'files');
+        $this->getJson('/api/v1/lessons/'.$lesson->id.'/library-files', $this->authHeaders($other, $tenant))
+            ->assertOk()->assertJsonCount(0, 'files');
+    }
+
+    public function test_a_file_attached_to_a_group_restricted_lesson_follows_the_lesson_audience(): void
+    {
+        Storage::fake('local');
+
+        $teacher = $this->makeUser();
+        $member = $this->makeUser();
+        $other = $this->makeUser();
+        $tenant = $this->makeTenant();
+        $this->attachToTenant($teacher, $tenant, 'teacher');
+        $this->attachToTenant($member, $tenant, 'student');
+        $this->attachToTenant($other, $tenant, 'student');
+        $this->attachSubscription($tenant);
+
+        $course = $this->makeCourse($tenant);
+        $lesson = $this->makeLesson($tenant, $course);
+        $this->enroll($tenant, $member, $course);
+        $this->enroll($tenant, $other, $course);
+
+        $group = CourseGroup::create([
+            'id' => UuidV7::generate(),
+            'tenant_id' => $tenant->id,
+            'course_id' => $course->id,
+            'name' => 'شعبة أ',
+            'sort_order' => 0,
+            'is_active' => true,
+        ]);
+        $group->members()->attach($member->id);
+        $lesson->groups()->attach($group->id);
+
+        // Attach-only file: no explicit share, so the lesson's own audience
+        // governs it — including the lesson's group restriction.
+        $id = $this->uploadPdf($teacher, $tenant)->json('file.id');
+        $this->postJson('/api/v1/lessons/'.$lesson->id.'/library-files', ['file_ids' => [$id]], $this->authHeaders($teacher, $tenant))->assertOk();
+
+        $this->getJson('/api/v1/library/files/'.$id.'/ticket', $this->authHeaders($member, $tenant))->assertOk();
+        $this->getJson('/api/v1/library/files/'.$id.'/ticket', $this->authHeaders($other, $tenant))->assertStatus(403);
+        $this->getJson('/api/v1/library/files', $this->authHeaders($other, $tenant))
+            ->assertOk()->assertJsonCount(0, 'files');
+    }
+
     // ─── Student visibility & sharing ───────────────────────────────
 
     public function test_an_unshared_file_is_invisible_to_students(): void
