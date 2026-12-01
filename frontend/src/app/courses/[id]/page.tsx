@@ -27,6 +27,7 @@ import { ExamEditor } from '@/components/exam/exam-editor';
 import VideoUploadQueue from '@/components/media/video-upload-queue';
 import VideoLibraryPicker from '@/components/media/video-library-picker';
 import CourseGroupsManager from '@/components/course/course-groups';
+import AttachLibraryFiles from '@/components/library/attach-library-files';
 import { DuplicateDialog, type DuplicateKind } from '@/components/content/duplicate-dialog';
 import { uploadVideoDirect } from '@/lib/tus-upload';
 import { stableIdempotencyKey } from '@/lib/video-upload-queue';
@@ -1180,6 +1181,7 @@ export default function CourseDetailPage({ params }: { params: Promise<{ id: str
                   <Button variant="outline" size="sm" className="gap-1.5 rounded-full text-xs" onClick={() => openContentForm('text')}><FileText className="h-3.5 w-3.5" />{t('نص', 'Text')}</Button>
                   {videoUploadError && <p className="text-xs text-red-500 w-full">{videoUploadError}</p>}
                 </div>
+                <AttachLibraryFiles lessonId={lesTarget.id} />
               </div>
             ) : (
               <p className="text-xs text-gray-400 bg-slate-50 rounded-xl p-3">{t('احفظ الدرس أولاً ثم افتحه لإضافة المحتوى (فيديو، PDF، صوت، نص، ملفات)', 'Save the lesson first, then open it to add content (video, PDF, audio, text, files)')}</p>

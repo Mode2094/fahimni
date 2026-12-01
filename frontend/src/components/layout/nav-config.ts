@@ -5,7 +5,7 @@ import {
   UsersRound, Newspaper, MessagesSquare, BarChart3, Bell, Megaphone, Award,
   BookMarked, Medal, CalendarCheck, UserCircle2, Home, HelpCircle,
   ServerCog, Radio, Smartphone, Activity, Bug, Database, Bot, BellRing, Package,
-  MessageCircleQuestion, Eye, Puzzle, NotebookPen,
+  MessageCircleQuestion, Eye, Puzzle, NotebookPen, Library,
 } from 'lucide-react';
 
 export type Locale = 'ar' | 'en';
@@ -91,6 +91,7 @@ export const TEACHER_NAV: NavGroup[] = [
     items: [
       { href: '/teacher/dashboard', icon: LayoutDashboard, ar: 'لوحة التحكم', en: 'Dashboard' },
       { href: '/teacher/courses', icon: BookOpen, ar: 'الكورسات', en: 'Courses', match: ['/teacher/courses', '/courses'] },
+      { href: '/library', icon: Library, ar: 'المكتبة', en: 'Library' },
       { href: '/students', icon: Users, ar: 'الطلاب', en: 'Students' },
       { href: '/teacher/follow-up', icon: Activity, ar: 'متابعة الطلاب', en: 'Student Follow-up' },
       { href: '/teacher/terms', icon: CalendarDays, ar: 'الفصول الدراسية', en: 'Academic Terms', match: ['/teacher/terms'] },
@@ -149,6 +150,7 @@ export const STUDENT_NAV: NavGroup[] = [
     items: [
       { href: '/my-learning', icon: BookOpen, ar: 'تعليمي', en: 'My Learning' },
       { href: '/my-notes', icon: NotebookPen, ar: 'ملاحظاتي', en: 'My Notes' },
+      { href: '/library', icon: Library, ar: 'المكتبة', en: 'Library' },
       { href: '/exams', icon: ClipboardList, ar: 'الاختبارات', en: 'Exams', match: ['/exam'] },
       { href: '/results', icon: Award, ar: 'النتائج', en: 'Results' },
       { href: '/certificates', icon: BookMarked, ar: 'الشهادات', en: 'Certificates', gate: 'certificates_enabled' },
@@ -189,12 +191,12 @@ export const STUDENT_BOTTOM_NAV: NavItem[] = [
 /* ── Route classification (used by the route-aware shell) ── */
 
 const STUDENT_ROUTES: { exact?: string[]; prefix?: string[] } = {
-  exact: ['/my-learning', '/my-notes', '/exams', '/results', '/certificates', '/leaderboard', '/messages', '/notifications', '/announcements', '/my-bookings', '/profile', '/checkout/success'],
+  exact: ['/my-learning', '/my-notes', '/exams', '/results', '/certificates', '/leaderboard', '/messages', '/notifications', '/announcements', '/my-bookings', '/profile', '/library', '/checkout/success'],
   prefix: ['/community', '/course/', '/exam/', '/live/', '/book/'],
 };
 
 const TEACHER_ROUTES: { exact?: string[]; prefix?: string[] } = {
-  exact: ['/students', '/analytics', '/blog', '/messages'],
+  exact: ['/students', '/analytics', '/blog', '/messages', '/library'],
   prefix: ['/teacher', '/courses'],
 };
 

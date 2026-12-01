@@ -12,6 +12,7 @@ use App\Models\Enrollment;
 use App\Models\Exam;
 use App\Models\FileContent;
 use App\Models\LessonProgress;
+use App\Models\LibraryFile;
 use App\Models\LiveSession;
 use App\Models\PaidService;
 use App\Models\Post;
@@ -72,8 +73,10 @@ class UsageService
             'students' => $this->seats->count($tenantId),
             'courses' => Course::withoutTenant()->where('tenant_id', $tenantId)->count(),
             'videos' => VideoContent::withoutTenant()->where('tenant_id', $tenantId)->where('is_shared_reference', false)->count(),
-            'files' => FileContent::withoutTenant()->where('tenant_id', $tenantId)->where('is_shared_reference', false)->count(),
-            'pdfs' => FileContent::withoutTenant()->where('tenant_id', $tenantId)->where('is_shared_reference', false)->where('extension', 'pdf')->count(),
+            'files' => FileContent::withoutTenant()->where('tenant_id', $tenantId)->where('is_shared_reference', false)->count()
+                + LibraryFile::withoutTenant()->where('tenant_id', $tenantId)->count(),
+            'pdfs' => FileContent::withoutTenant()->where('tenant_id', $tenantId)->where('is_shared_reference', false)->where('extension', 'pdf')->count()
+                + LibraryFile::withoutTenant()->where('tenant_id', $tenantId)->where('extension', 'pdf')->count(),
             'questions' => Question::withoutTenant()->where('tenant_id', $tenantId)->count(),
             'exams' => Exam::withoutTenant()->where('tenant_id', $tenantId)->count(),
             'assignments' => Assignment::withoutTenant()->where('tenant_id', $tenantId)->count(),
@@ -109,7 +112,10 @@ class UsageService
         return (int) FileContent::withoutTenant()->where('tenant_id', $tenantId)->where('is_shared_reference', false)->sum('size_bytes')
             + (int) VideoContent::withoutTenant()->where('tenant_id', $tenantId)->where('is_shared_reference', false)->sum('file_size_bytes')
             + (int) Assignment::withoutTenant()->where('tenant_id', $tenantId)->sum('file_size_bytes')
-            + (int) AssignmentSubmission::withoutTenant()->where('tenant_id', $tenantId)->sum('file_size_bytes');
+            + (int) AssignmentSubmission::withoutTenant()->where('tenant_id', $tenantId)->sum('file_size_bytes')
+            // Library documents are one stored object each, shared through
+            // pivots — counted once, never per attachment.
+            + (int) LibraryFile::withoutTenant()->where('tenant_id', $tenantId)->sum('size_bytes');
     }
 
     /**
