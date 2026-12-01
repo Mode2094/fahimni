@@ -60,6 +60,40 @@ class TeacherEmailPrivacyTest extends TenantTestCase
         $this->assertStringNotContainsString($tenant->email, $res->getContent());
     }
 
+    public function test_a_contact_email_that_repeats_the_login_email_is_suppressed(): void
+    {
+        $tenant = $this->makeTenant();
+        // Legacy rows stored the login address in the public contact field.
+        $this->setSiteConfig($tenant->id, ['contact_email' => $tenant->email]);
+
+        $res = $this->getJson('/api/v1/public/'.$tenant->slug);
+
+        $res->assertOk()->assertJsonPath('site.site_config.contact_email', null);
+        $this->assertStringNotContainsString($tenant->email, $res->getContent());
+    }
+
+    public function test_the_scrub_migration_blanks_a_duplicated_contact_email(): void
+    {
+        $tenant = $this->makeTenant();
+        $setting = TenantSetting::create([
+            'id' => UuidV7::generate(),
+            'tenant_id' => $tenant->id,
+            'metadata' => ['site_config' => [
+                'contact_email' => strtoupper($tenant->email),
+                'contact_phone' => '0790000000',
+            ]],
+        ]);
+
+        $migration = require base_path('database/migrations/2026_12_01_000002_scrub_duplicated_public_contact_email.php');
+        $migration->up();
+
+        $config = $setting->fresh()->metadata['site_config'];
+
+        $this->assertNull($config['contact_email']);
+        // Unrelated config is preserved.
+        $this->assertSame('0790000000', $config['contact_phone']);
+    }
+
     public function test_the_mobile_teacher_context_does_not_leak_the_login_email(): void
     {
         $tenant = $this->makeTenant();
