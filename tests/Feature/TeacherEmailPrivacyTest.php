@@ -94,6 +94,25 @@ class TeacherEmailPrivacyTest extends TenantTestCase
         $this->assertSame('0790000000', $config['contact_phone']);
     }
 
+    public function test_the_follow_up_scrub_covers_soft_deleted_tenants(): void
+    {
+        $tenant = $this->makeTenant();
+        $setting = TenantSetting::create([
+            'id' => UuidV7::generate(),
+            'tenant_id' => $tenant->id,
+            'metadata' => ['site_config' => ['contact_email' => $tenant->email]],
+        ]);
+
+        // Soft-deleting hides the tenant from the model's default scope — the
+        // first scrub pass would have skipped it.
+        $tenant->delete();
+
+        $migration = require base_path('database/migrations/2026_12_01_000003_scrub_soft_deleted_public_contact_email.php');
+        $migration->up();
+
+        $this->assertNull($setting->fresh()->metadata['site_config']['contact_email']);
+    }
+
     public function test_the_mobile_teacher_context_does_not_leak_the_login_email(): void
     {
         $tenant = $this->makeTenant();

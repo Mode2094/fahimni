@@ -204,9 +204,13 @@ class FileProtectionService
      *   - super admin / tenant staff → yes;
      *   - a student → only when the file is shared with a course they are
      *     actively enrolled in, or with a group they belong to (and are still
-     *     enrolled in that group's course).
+     *     enrolled in that group's course);
+     *   - a student → also when the file has NO explicit share but is attached
+     *     to a lesson they may open (same audience as the lesson's own files).
      *
-     * A file shared with NOBODY is staff-only — never implicitly public.
+     * Explicit shares stay authoritative: attaching a group-scoped document to
+     * a lesson never widens it to the whole course. A file shared with nobody
+     * and attached to no lesson is staff-only — never implicitly public.
      */
     public function canAccessLibraryFile(LibraryFile $file, ?User $user): bool
     {
@@ -228,32 +232,49 @@ class FileProtectionService
             return true;
         }
 
-        // Shared with an explicit course → any enrolled student.
         $courseIds = $file->courses()->pluck('courses.id');
+        $groups = $file->groups()->get(['course_groups.id', 'course_groups.course_id']);
 
-        if ($courseIds->isNotEmpty()) {
-            $enrolled = Enrollment::whereIn('course_id', $courseIds)
-                ->where('user_id', $user->id)
-                ->effective()
-                ->exists();
+        // Explicit shares are authoritative: a file shared with particular
+        // courses or groups is readable only through those grants.
+        if ($courseIds->isNotEmpty() || $groups->isNotEmpty()) {
+            if ($courseIds->isNotEmpty()) {
+                $enrolled = Enrollment::whereIn('course_id', $courseIds)
+                    ->where('user_id', $user->id)
+                    ->effective()
+                    ->exists();
 
-            if ($enrolled) {
-                return true;
+                if ($enrolled) {
+                    return true;
+                }
             }
+
+            // Shared with a group → a member of that group, still enrolled in its course.
+            foreach ($groups as $group) {
+                if (! $group->members()->where('users.id', $user->id)->exists()) {
+                    continue;
+                }
+
+                $enrolled = Enrollment::where('course_id', $group->course_id)
+                    ->where('user_id', $user->id)
+                    ->effective()
+                    ->exists();
+
+                if ($enrolled) {
+                    return true;
+                }
+            }
+
+            // Shared → no lesson attachment can widen the audience.
+            return false;
         }
 
-        // Shared with a group → a member of that group, still enrolled in its course.
-        foreach ($file->groups()->get(['course_groups.id', 'course_groups.course_id']) as $group) {
-            if (! $group->members()->where('users.id', $user->id)->exists()) {
-                continue;
-            }
-
-            $enrolled = Enrollment::where('course_id', $group->course_id)
-                ->where('user_id', $user->id)
-                ->effective()
-                ->exists();
-
-            if ($enrolled) {
+        // Not shared explicitly but attached inside a lesson → readable by
+        // whoever may open that lesson (its enrolled students, honouring the
+        // lesson's own group restriction and drip rules), exactly like the
+        // lesson's own files.
+        foreach ($file->lessons()->get() as $lesson) {
+            if ($this->canAccess($lesson, $user)) {
                 return true;
             }
         }

@@ -242,17 +242,29 @@ class LibraryFileController extends Controller
 
     public function lessonFiles(Request $request, string $lesson): JsonResponse
     {
+        /** @var User $user */
+        $user = $request->user();
+
         $lessonModel = Lesson::findOrFail($lesson);
+        $staff = $this->isTenantStaff($request);
 
         abort_unless(
-            $this->isTenantStaff($request) || $this->protection->canAccess($lessonModel, $request->user()),
+            $staff || $this->protection->canAccess($lessonModel, $user),
             403,
         );
 
         $files = $lessonModel->libraryFiles()->orderByPivot('sort_order')->get();
 
+        if (! $staff) {
+            // Only surface documents the student can actually open, so the
+            // player never renders a file that would 403 behind it.
+            $files = $files
+                ->filter(fn (LibraryFile $f) => $this->protection->canAccessLibraryFile($f, $user))
+                ->values();
+        }
+
         return response()->json([
-            'files' => $files->map(fn (LibraryFile $f) => $this->present($f, $this->isTenantStaff($request)))->values(),
+            'files' => $files->map(fn (LibraryFile $f) => $this->present($f, $staff))->values(),
         ]);
     }
 
