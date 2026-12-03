@@ -119,21 +119,21 @@ function ExerciseCard({ exercise, preview = false }: { exercise: any; preview?: 
           <h3 className="font-bold text-lg">{exercise.title}</h3>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-1 text-xs text-gray-500">
             <span>{plural.questions(exercise.questions_count, locale)}</span>
-            {exercise.duration_minutes > 0 && <span>{formatDuration(exercise.duration_minutes, locale)}</span>}
-            {ungraded
-              ? <span className="text-teal-600 font-medium">{t('غير مُقيَّم', 'Ungraded')}</span>
-              : <span>{t('نجاح', 'pass')} {exercise.pass_mark_percent}%</span>}
-            {!preview && left >= 0 ? (
+            {/* An ungraded worksheet shows no grading/attempt/timer meta — it
+                reads like a normal worksheet, not a scored exam. */}
+            {!ungraded && exercise.duration_minutes > 0 && <span>{formatDuration(exercise.duration_minutes, locale)}</span>}
+            {!ungraded && <span>{t('نجاح', 'pass')} {exercise.pass_mark_percent}%</span>}
+            {!ungraded && (!preview && left >= 0 ? (
               <span className={exhausted ? 'text-rose-600 font-medium' : ''}>
                 {t('المحاولات المتبقية', 'Attempts left')}: {left}
               </span>
             ) : (
               <span>{t('محاولات غير محدودة', 'Unlimited attempts')}</span>
-            )}
+            ))}
           </div>
           {exercise.last && (ungraded ? (
             <p className="text-xs mt-1 font-medium text-teal-600">
-              {t('أكملت هذا التمرين — التمارين غير المُقيَّمة لا تُحتسب في معدلك.', 'You completed this exercise — ungraded work never counts toward your average.')}
+              {t('أكملت هذا التمرين.', 'You completed this exercise.')}
             </p>
           ) : (
             <p className={`text-xs mt-1 font-medium ${exercise.last.passed ? 'text-emerald-600' : 'text-amber-600'}`}>

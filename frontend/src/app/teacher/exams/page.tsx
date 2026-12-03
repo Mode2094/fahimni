@@ -142,7 +142,11 @@ export default function TeacherExamsPage() {
     try {
       const res = await fetch(`${API}/exams`, { headers: headers() });
       const d = await res.json();
-      const list = d.exams || [];
+      // This is a working set for grading, not a delivery order: newest exam
+      // first so the teacher's latest work is never buried behind old ones.
+      const list = (d.exams || []).slice().sort(
+        (a: any, b: any) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime(),
+      );
       setExams(list);
       const map: Record<string, any[]> = {};
       const contextMap: Record<string, any> = {};

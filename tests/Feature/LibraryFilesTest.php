@@ -512,6 +512,144 @@ class LibraryFilesTest extends TenantTestCase
         $this->assertSame($size, app(UsageService::class)->storageBytes($tenant->id));
     }
 
+    // ─── Folders (المجلدات) ─────────────────────────────────────────
+
+    public function test_uploading_under_a_category_registers_a_folder_with_a_count(): void
+    {
+        Storage::fake('local');
+
+        $teacher = $this->makeUser();
+        $tenant = $this->makeTenant();
+        $this->attachToTenant($teacher, $tenant, 'teacher');
+        $this->attachSubscription($tenant);
+
+        $this->uploadPdf($teacher, $tenant, 'a.pdf', ['category' => 'دوسيات']);
+        $this->uploadPdf($teacher, $tenant, 'b.pdf', ['category' => 'دوسيات']);
+
+        $res = $this->getJson('/api/v1/library/folders', $this->authHeaders($teacher, $tenant));
+        $res->assertOk();
+        $folders = collect($res->json('folders'));
+        $folder = $folders->firstWhere('name', 'دوسيات');
+        $this->assertNotNull($folder);
+        $this->assertSame(2, $folder['files_count']);
+    }
+
+    public function test_a_teacher_can_create_an_empty_folder(): void
+    {
+        Storage::fake('local');
+
+        $teacher = $this->makeUser();
+        $tenant = $this->makeTenant();
+        $this->attachToTenant($teacher, $tenant, 'teacher');
+        $this->attachSubscription($tenant);
+
+        $this->postJson('/api/v1/library/folders', ['name' => 'إجابات نموذجية'], $this->authHeaders($teacher, $tenant))
+            ->assertStatus(201)
+            ->assertJsonPath('folder.name', 'إجابات نموذجية')
+            ->assertJsonPath('folder.files_count', 0);
+
+        $this->getJson('/api/v1/library/folders', $this->authHeaders($teacher, $tenant))
+            ->assertOk()->assertJsonFragment(['name' => 'إجابات نموذجية']);
+    }
+
+    public function test_a_duplicate_folder_name_is_rejected(): void
+    {
+        Storage::fake('local');
+
+        $teacher = $this->makeUser();
+        $tenant = $this->makeTenant();
+        $this->attachToTenant($teacher, $tenant, 'teacher');
+        $this->attachSubscription($tenant);
+
+        $this->postJson('/api/v1/library/folders', ['name' => 'دوسيات'], $this->authHeaders($teacher, $tenant))->assertStatus(201);
+        $this->postJson('/api/v1/library/folders', ['name' => 'دوسيات'], $this->authHeaders($teacher, $tenant))->assertStatus(422);
+    }
+
+    public function test_renaming_a_folder_moves_its_files(): void
+    {
+        Storage::fake('local');
+
+        $teacher = $this->makeUser();
+        $tenant = $this->makeTenant();
+        $this->attachToTenant($teacher, $tenant, 'teacher');
+        $this->attachSubscription($tenant);
+
+        $fileId = $this->uploadPdf($teacher, $tenant, 'a.pdf', ['category' => 'قديم'])->json('file.id');
+        $folderId = collect($this->getJson('/api/v1/library/folders', $this->authHeaders($teacher, $tenant))->json('folders'))
+            ->firstWhere('name', 'قديم')['id'];
+
+        $this->putJson('/api/v1/library/folders/'.$folderId, ['name' => 'جديد'], $this->authHeaders($teacher, $tenant))
+            ->assertOk()->assertJsonPath('folder.name', 'جديد');
+
+        $this->assertSame('جديد', LibraryFile::find($fileId)->category);
+    }
+
+    public function test_deleting_a_folder_keeps_its_files_uncategorised(): void
+    {
+        Storage::fake('local');
+
+        $teacher = $this->makeUser();
+        $tenant = $this->makeTenant();
+        $this->attachToTenant($teacher, $tenant, 'teacher');
+        $this->attachSubscription($tenant);
+
+        $fileId = $this->uploadPdf($teacher, $tenant, 'a.pdf', ['category' => 'مؤقت'])->json('file.id');
+        $folderId = collect($this->getJson('/api/v1/library/folders', $this->authHeaders($teacher, $tenant))->json('folders'))
+            ->firstWhere('name', 'مؤقت')['id'];
+
+        $this->deleteJson('/api/v1/library/folders/'.$folderId, [], $this->authHeaders($teacher, $tenant))->assertOk();
+
+        // The document survives; only its folder tag is cleared.
+        $this->assertNull(LibraryFile::find($fileId)->category);
+        $this->getJson('/api/v1/library/folders', $this->authHeaders($teacher, $tenant))
+            ->assertOk()->assertJsonMissing(['name' => 'مؤقت']);
+    }
+
+    public function test_a_student_cannot_manage_folders_and_sees_only_their_categories(): void
+    {
+        Storage::fake('local');
+
+        $teacher = $this->makeUser();
+        $student = $this->makeUser();
+        $tenant = $this->makeTenant();
+        $this->attachToTenant($teacher, $tenant, 'teacher');
+        $this->attachToTenant($student, $tenant, 'student');
+        $this->attachSubscription($tenant);
+
+        $course = $this->makeCourse($tenant);
+        $this->enroll($tenant, $student, $course);
+
+        $shared = $this->uploadPdf($teacher, $tenant, 'a.pdf', ['category' => 'دوسيات'])->json('file.id');
+        $this->putJson('/api/v1/library/files/'.$shared, ['course_ids' => [$course->id]], $this->authHeaders($teacher, $tenant))->assertOk();
+        // A private file in another folder the student must not see.
+        $this->uploadPdf($teacher, $tenant, 'b.pdf', ['category' => 'خاص']);
+
+        $this->postJson('/api/v1/library/folders', ['name' => 'منع'], $this->authHeaders($student, $tenant))->assertStatus(403);
+
+        $names = collect($this->getJson('/api/v1/library/folders', $this->authHeaders($student, $tenant))->json('folders'))->pluck('name');
+        $this->assertTrue($names->contains('دوسيات'));
+        $this->assertFalse($names->contains('خاص'));
+    }
+
+    public function test_folders_are_tenant_isolated(): void
+    {
+        Storage::fake('local');
+
+        $teacherA = $this->makeUser();
+        $teacherB = $this->makeUser();
+        $tenantA = $this->makeTenant();
+        $tenantB = $this->makeTenant();
+        $this->attachToTenant($teacherA, $tenantA, 'teacher');
+        $this->attachToTenant($teacherB, $tenantB, 'teacher');
+        $this->attachSubscription($tenantA);
+        $this->attachSubscription($tenantB);
+
+        $this->uploadPdf($teacherA, $tenantA, 'a.pdf', ['category' => 'دوسيات']);
+
+        $names = collect($this->getJson('/api/v1/library/folders', $this->authHeaders($teacherB, $tenantB))->json('folders'))->pluck('name');
+        $this->assertFalse($names->contains('دوسيات'));
+    }
+
     public function test_the_raw_storage_path_is_never_exposed(): void
     {
         Storage::fake('local');

@@ -1,6 +1,6 @@
 'use client';
 
-import { Suspense, useEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { useAuth } from '@/store';
 import { useLocale } from '@/store/locale';
@@ -9,6 +9,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Select } from '@/components/ui/select';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { confirmDialog } from '@/components/ui/confirm-dialog';
 import { TableSkeleton } from '@/components/ui/skeleton';
@@ -32,6 +33,7 @@ function StudentsPageInner() {
   const [loading, setLoading] = useState(true);
   const [seats, setSeats] = useState<any>(null);
   const [search, setSearch] = useState('');
+  const [courseFilter, setCourseFilter] = useState('');
   const [profile, setProfile] = useState<any>(null);
   const [profileLoading, setProfileLoading] = useState(false);
   const [videoReport, setVideoReport] = useState<any>(null);
@@ -159,7 +161,19 @@ function StudentsPageInner() {
 
   const openLimit = (s: any) => { setLimitTarget(s); setLimitVal(String(s.max_devices)); };
 
-  const filtered = students.filter((s) => !search || s.name?.toLowerCase().includes(search.toLowerCase()) || s.email?.toLowerCase().includes(search.toLowerCase()));
+  // When a teacher runs many courses, students from all of them arrive in one
+  // list; this filter narrows the list to a single course.
+  const courseOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    students.forEach((s) => (s.courses || []).forEach((c: any) => { if (c?.id && c?.title) map.set(c.id, c.title); }));
+    return Array.from(map, ([id, title]) => ({ id, title })).sort((a, b) => a.title.localeCompare(b.title, 'ar'));
+  }, [students]);
+
+  const hasFilter = !!(search || courseFilter);
+  const filtered = students.filter((s) => {
+    if (courseFilter && !(s.courses || []).some((c: any) => c.id === courseFilter)) return false;
+    return !search || s.name?.toLowerCase().includes(search.toLowerCase()) || s.email?.toLowerCase().includes(search.toLowerCase());
+  });
   const totalDevices = students.reduce((a, s) => a + s.devices_count, 0);
   const atLimit = students.filter((s) => s.devices_count >= s.max_devices).length;
   const passedTotal = students.reduce((a, s) => a + s.passed_count, 0);
@@ -226,6 +240,12 @@ function StudentsPageInner() {
           <Search className="h-4 w-4 absolute start-3.5 top-1/2 -translate-y-1/2 text-gray-400" />
           <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder={t('ابحث بالاسم أو الإيميل...', 'Search by name or email...')} className="h-11 ps-10 rounded-full border-teal-100 bg-white shadow-sm focus-visible:ring-teal-500" />
         </div>
+        {courseOptions.length > 0 && (
+          <Select value={courseFilter} onChange={(e) => setCourseFilter(e.target.value)} className="h-11 sm:w-56 rounded-full border-teal-100 bg-white shadow-sm">
+            <option value="">{t('كل الكورسات', 'All courses')}</option>
+            {courseOptions.map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
+          </Select>
+        )}
         {students.some((s) => s.devices_count > 0) && (
           <Button
             variant="outline"
@@ -253,10 +273,10 @@ function StudentsPageInner() {
       {loading ? <TableSkeleton rows={6} cols={4} /> :
         filtered.length === 0 ? (
           <EmptyState
-            icon={search ? UserX : Users}
-            title={search ? t('لا نتائج مطابقة', 'No matching students') : t('لا يوجد طلاب بعد', 'No students yet')}
-            description={!search ? t('شارك رابط منصتك، أو أنشئ بطاقة تسجيل برمز QR ليظهر طلابك هنا.', 'Share your platform link, or create a QR registration card to see your students here.') : undefined}
-            action={!search ? (
+            icon={hasFilter ? UserX : Users}
+            title={hasFilter ? t('لا نتائج مطابقة', 'No matching students') : t('لا يوجد طلاب بعد', 'No students yet')}
+            description={!hasFilter ? t('شارك رابط منصتك، أو أنشئ بطاقة تسجيل برمز QR ليظهر طلابك هنا.', 'Share your platform link, or create a QR registration card to see your students here.') : undefined}
+            action={!hasFilter ? (
               <a href="/teacher/cards">
                 <Button className="gap-2 rounded-full text-white shadow-brand" style={{ background: 'linear-gradient(135deg, #0d9488, #14b8a6)' }}>
                   <Ticket className="h-4 w-4" /> {t('أنشئ بطاقة تسجيل', 'Create a registration card')}
