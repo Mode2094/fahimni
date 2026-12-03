@@ -7,6 +7,7 @@ use App\Models\Course;
 use App\Models\CourseGroup;
 use App\Models\Lesson;
 use App\Models\LibraryFile;
+use App\Models\LibraryFolder;
 use App\Models\TenantSetting;
 use App\Models\User;
 use App\Plans\QuotaService;
@@ -105,6 +106,130 @@ class LibraryFileController extends Controller
         ]);
     }
 
+    // ─── Folders (مجلدات المكتبة) ──────────────────────────────────
+
+    /**
+     * Named folders. Staff get the tenant's real folders (legacy free-text
+     * categories are folded in as folders the first time), each with a file
+     * count. A student only ever sees the categories of files visible to them.
+     */
+    public function folders(Request $request): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+        $tenantId = (string) $this->tenantId($request);
+
+        if (! $this->isTenantStaff($request)) {
+            $names = LibraryFile::query()->visibleToStudent((string) $user->id)
+                ->whereNotNull('category')->where('category', '!=', '')
+                ->distinct()->orderBy('category')->pluck('category');
+
+            return response()->json([
+                'folders' => $names->map(fn ($name) => [
+                    'id' => $name, 'name' => $name, 'files_count' => null,
+                ])->values(),
+            ]);
+        }
+
+        // Promote every legacy category into a real folder row (idempotent).
+        $legacy = LibraryFile::where('tenant_id', $tenantId)
+            ->whereNotNull('category')->where('category', '!=', '')
+            ->distinct()->pluck('category');
+        foreach ($legacy as $name) {
+            $this->ensureFolder($tenantId, $name);
+        }
+
+        $folders = LibraryFolder::where('tenant_id', $tenantId)
+            ->orderBy('sort_order')->orderBy('name')->get();
+
+        $counts = LibraryFile::where('tenant_id', $tenantId)
+            ->whereNotNull('category')->where('category', '!=', '')
+            ->selectRaw('category, count(*) as total')
+            ->groupBy('category')->pluck('total', 'category');
+
+        return response()->json([
+            'folders' => $folders->map(fn (LibraryFolder $f) => [
+                'id' => $f->id,
+                'name' => $f->name,
+                'files_count' => (int) ($counts[$f->name] ?? 0),
+            ])->values(),
+        ]);
+    }
+
+    public function storeFolder(Request $request): JsonResponse
+    {
+        $this->requireTenantStaff($request);
+
+        $tenantId = (string) $this->tenantId($request);
+
+        $name = trim((string) $request->validate(['name' => 'required|string|max:100'])['name']);
+
+        if ($name === '') {
+            return response()->json(['message' => 'Folder name is required.'], 422);
+        }
+
+        if (LibraryFolder::where('tenant_id', $tenantId)->where('name', $name)->exists()) {
+            return response()->json(['message' => 'A folder with this name already exists.'], 422);
+        }
+
+        $folder = LibraryFolder::create([
+            'id' => UuidV7::generate(),
+            'tenant_id' => $tenantId,
+            'name' => $name,
+            'sort_order' => ((int) LibraryFolder::where('tenant_id', $tenantId)->max('sort_order')) + 1,
+        ]);
+
+        return response()->json([
+            'folder' => ['id' => $folder->id, 'name' => $folder->name, 'files_count' => 0],
+        ], 201);
+    }
+
+    public function updateFolder(Request $request, string $id): JsonResponse
+    {
+        $this->requireTenantStaff($request);
+
+        $folder = LibraryFolder::findOrFail($id);
+        $tenantId = (string) $folder->tenant_id;
+
+        $name = trim((string) $request->validate(['name' => 'required|string|max:100'])['name']);
+
+        if ($name === '') {
+            return response()->json(['message' => 'Folder name is required.'], 422);
+        }
+
+        if ($name !== $folder->name && LibraryFolder::where('tenant_id', $tenantId)
+            ->where('name', $name)->where('id', '!=', $folder->id)->exists()) {
+            return response()->json(['message' => 'A folder with this name already exists.'], 422);
+        }
+
+        // Moving the files is a rename of their category, kept in one
+        // transaction so a file is never left pointing at a gone folder name.
+        \Illuminate\Support\Facades\DB::transaction(function () use ($folder, $tenantId, $name) {
+            LibraryFile::where('tenant_id', $tenantId)->where('category', $folder->name)
+                ->update(['category' => $name]);
+            $folder->update(['name' => $name]);
+        });
+
+        return response()->json([
+            'folder' => ['id' => $folder->id, 'name' => $folder->name, 'files_count' => null],
+        ]);
+    }
+
+    public function destroyFolder(Request $request, string $id): JsonResponse
+    {
+        $this->requireTenantStaff($request);
+
+        $folder = LibraryFolder::findOrFail($id);
+
+        // Deleting a folder never deletes documents — they fall back to
+        // uncategorised so nothing is lost by a rename/cleanup mistake.
+        LibraryFile::where('tenant_id', $folder->tenant_id)->where('category', $folder->name)
+            ->update(['category' => null]);
+        $folder->delete();
+
+        return response()->json(['message' => 'Folder deleted.']);
+    }
+
     // ─── Management ─────────────────────────────────────────────────
 
     public function store(Request $request): JsonResponse
@@ -160,6 +285,9 @@ class LibraryFileController extends Controller
             'metadata' => [],
         ]);
 
+        // A typed folder name becomes a real folder so it survives empty.
+        $this->ensureFolder($tenantId, $libraryFile->category);
+
         return response()->json([
             'file' => $this->present($libraryFile, true),
         ], 201);
@@ -184,6 +312,8 @@ class LibraryFileController extends Controller
         $libraryFile->fill(collect($data)->only(['title', 'category', 'is_downloadable'])->all())->save();
 
         $tenantId = (string) $libraryFile->tenant_id;
+
+        $this->ensureFolder($tenantId, $libraryFile->category);
 
         if ($request->has('course_ids')) {
             $ids = Course::where('tenant_id', $tenantId)->whereIn('id', (array) $data['course_ids'])->pluck('id');
@@ -436,6 +566,27 @@ class LibraryFileController extends Controller
             'webp' => 'image/webp',
             default => $mime !== '' ? $mime : 'application/octet-stream',
         };
+    }
+
+    /** Idempotently register a folder name for a tenant (no-op when blank). */
+    private function ensureFolder(string $tenantId, ?string $name): void
+    {
+        $name = trim((string) $name);
+
+        if ($name === '') {
+            return;
+        }
+
+        $folder = LibraryFolder::where('tenant_id', $tenantId)->where('name', $name)->first();
+
+        if (! $folder) {
+            LibraryFolder::create([
+                'id' => UuidV7::generate(),
+                'tenant_id' => $tenantId,
+                'name' => $name,
+                'sort_order' => ((int) LibraryFolder::where('tenant_id', $tenantId)->max('sort_order')) + 1,
+            ]);
+        }
     }
 
     /**

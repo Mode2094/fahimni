@@ -216,6 +216,13 @@ export type LibraryFileItem = {
   groups?: { id: string; name: string }[] | null;
 };
 
+/** مجلد مسمّى داخل المكتبة («دوسيات»، «إجابات»…) — الفئة هي اسم المجلد. */
+export type LibraryFolder = {
+  id: string;
+  name: string;
+  files_count?: number | null;
+};
+
 /**
  * المكتبة المستقلة (دوسيات/أوراق عمل/امتحانات/إجابات) — يستعملها المعلم
  * للرفع والمشاركة، والطالب للاستعراض فقط. الخادم يتحقّق من الصلاحية في كل طلب.
@@ -225,6 +232,12 @@ export const libraryApi = {
     api.get<{ files: LibraryFileItem[]; can_manage: boolean }>('/library/files', { params })
       .then(r => ({ files: r.data.files ?? [], can_manage: !!r.data.can_manage })),
   categories: () => api.get<{ categories: string[] }>('/library/categories').then(r => r.data.categories ?? []),
+  folders: () => api.get<{ folders: LibraryFolder[] }>('/library/folders').then(r => r.data.folders ?? []),
+  createFolder: (name: string) =>
+    api.post<{ folder: LibraryFolder }>('/library/folders', { name }).then(r => r.data.folder),
+  updateFolder: (id: string, name: string) =>
+    api.put<{ folder: LibraryFolder }>(`/library/folders/${id}`, { name }).then(r => r.data.folder),
+  deleteFolder: (id: string) => api.delete<{ message: string }>(`/library/folders/${id}`).then(r => r.data),
   upload: (
     file: File,
     meta: { title?: string; category?: string } = {},

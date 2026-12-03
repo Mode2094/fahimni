@@ -363,7 +363,7 @@ export default function ExamPage({ params }: { params: Promise<{ id: string }> }
         <Card className="border-0 shadow-sm p-8 text-center space-y-6">
           <div className="flex h-20 w-20 items-center justify-center rounded-full bg-primary/10 mx-auto"><AlertTriangle className="h-10 w-10 text-primary" /></div>
           <h1 className="text-3xl font-bold">{exam?.title || t('اختبار', 'Exam')}</h1>
-          <div className="grid grid-cols-3 gap-3 text-sm">
+          <div className={`grid ${ungraded && !practice ? 'grid-cols-2' : 'grid-cols-3'} gap-3 text-sm`}>
             {practice ? (
               <>
                 <div className="p-3 rounded-xl bg-teal-50"><p className="text-xs text-teal-700/70">{t('النمط', 'Mode')}</p><p className="font-bold text-base">{t('تمرين مهارة', 'Skill practice')}</p></div>
@@ -374,10 +374,13 @@ export default function ExamPage({ params }: { params: Promise<{ id: string }> }
               <>
                 <div className="p-3 rounded-xl bg-gray-50"><p className="text-xs text-gray-400">{t('المدة', 'Duration')}</p><p className="font-bold text-lg">{exam?.duration_minutes || 0} {t('د', 'm')}</p></div>
                 <div className="p-3 rounded-xl bg-gray-50"><p className="text-xs text-gray-400">{t('الأسئلة', 'Questions')}</p><p className="font-bold text-lg">{exam?.questions_count ?? questions.length}</p></div>
-                <div className="p-3 rounded-xl bg-gray-50">
-                  <p className="text-xs text-gray-400">{ungraded ? t('النتيجة', 'Result') : t('النجاح', 'Pass')}</p>
-                  <p className="font-bold text-lg">{ungraded ? t('بدون علامة', 'No mark') : `${exam?.pass_mark_percent || 0}%`}</p>
-                </div>
+                {/* An ungraded worksheet has no mark to announce — show no score tile. */}
+                {!ungraded && (
+                  <div className="p-3 rounded-xl bg-gray-50">
+                    <p className="text-xs text-gray-400">{t('النجاح', 'Pass')}</p>
+                    <p className="font-bold text-lg">{`${exam?.pass_mark_percent || 0}%`}</p>
+                  </div>
+                )}
               </>
             )}
           </div>
@@ -483,11 +486,14 @@ export default function ExamPage({ params }: { params: Promise<{ id: string }> }
             </div>
           ) : (
             <>
-              <p className="text-gray-500">{practice
-                ? t('تمرين مهارة بلا وقت ولا درجات — أكمله متى شئت. لا يُحتسب في معدلك ولا في ترتيب الطلاب.', 'A skill practice with no timer and no score — finish whenever you like. It never affects your average or the leaderboard.')
-                : ungraded
-                  ? t('تمرين بلا علامة ولا نسبة نجاح — أكمله متى شئت، ولا تُحتسب له درجة.', 'An exercise with no pass mark — finish whenever you like; no score is recorded.')
-                  : t(`لديك ${exam?.duration_minutes || 30} دقيقة. نسبة النجاح ${exam?.pass_mark_percent ?? 0}%.`, `You have ${exam?.duration_minutes || 30} minutes. Pass mark ${exam?.pass_mark_percent ?? 0}%.`)}</p>
+              {/* An ungraded worksheet shows no "no mark" notice — it should
+                  read like a normal worksheet the moment it opens, while a
+                  skill practice keeps its own explanatory line. */}
+              {practice ? (
+                <p className="text-gray-500">{t('تمرين مهارة بلا وقت ولا درجات — أكمله متى شئت. لا يُحتسب في معدلك ولا في ترتيب الطلاب.', 'A skill practice with no timer and no score — finish whenever you like. It never affects your average or the leaderboard.')}</p>
+              ) : !ungraded && (
+                <p className="text-gray-500">{t(`لديك ${exam?.duration_minutes || 30} دقيقة. نسبة النجاح ${exam?.pass_mark_percent ?? 0}%.`, `You have ${exam?.duration_minutes || 30} minutes. Pass mark ${exam?.pass_mark_percent ?? 0}%.`)}</p>
+              )}
               {!previewMode && !practice && exam?.anti_cheat_enabled !== false && (
                 <div className="flex items-start gap-2 p-3 rounded-xl bg-amber-50 text-amber-700 text-xs text-start">
                   <ShieldAlert className="h-4 w-4 shrink-0 mt-0.5" />

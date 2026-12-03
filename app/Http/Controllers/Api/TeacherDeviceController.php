@@ -107,6 +107,14 @@ class TeacherDeviceController extends Controller
             ->groupBy('user_id')
             ->pluck('total', 'user_id');
 
+        // The courses each student is enrolled in, so the teacher list can be
+        // filtered by course without opening every profile.
+        $enrollmentsByUser = Enrollment::with('course:id,title')
+            ->where('tenant_id', $tenantId)
+            ->whereIn('user_id', $userIds)
+            ->get()
+            ->groupBy('user_id');
+
         $attemptStats = ExamAttempt::where('tenant_id', $tenantId)
             ->whereIn('user_id', $userIds)
             ->selectRaw('user_id, count(*) as attempts, avg(percentage) as avg_percentage, sum(case when passed then 1 else 0 end) as passed')
@@ -137,6 +145,11 @@ class TeacherDeviceController extends Controller
                 'joined_at' => $s->created_at?->toIso8601String(),
                 'last_login_at' => $s->last_login_at?->toIso8601String(),
                 'courses_count' => (int) ($enrollmentCounts[$s->id] ?? 0),
+                'courses' => ($enrollmentsByUser[$s->id] ?? collect())
+                    ->map(fn (Enrollment $e) => ['id' => $e->course_id, 'title' => $e->course?->title])
+                    ->filter(fn ($c) => (bool) $c['title'])
+                    ->unique('id')
+                    ->values(),
                 'attempts_count' => (int) ($attemptStats[$s->id]->attempts ?? 0),
                 'avg_percentage' => round((float) ($attemptStats[$s->id]->avg_percentage ?? 0), 1),
                 'passed_count' => (int) ($attemptStats[$s->id]->passed ?? 0),

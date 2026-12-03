@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '@/store';
 import { useLocale } from '@/store/locale';
 import api, { getApiErrorMessage } from '@/services/api';
-import { libraryApi, courses as coursesApi, type LibraryFileItem } from '@/services/endpoints';
+import { libraryApi, courses as coursesApi, type LibraryFileItem, type LibraryFolder } from '@/services/endpoints';
 import ProtectedFileViewer from '@/components/file/protected-file-viewer';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -20,7 +20,7 @@ import { confirmDialog } from '@/components/ui/confirm-dialog';
 import { toast } from 'sonner';
 import {
   Library, Upload, Search, Pencil, Trash2, Share2, Eye, Loader2, FileImage,
-  FileText, X, RefreshCw, Download, AlertTriangle, FolderOpen,
+  FileText, X, RefreshCw, Download, AlertTriangle, FolderOpen, FolderPlus, Folder,
 } from 'lucide-react';
 
 type UploadItem = {
@@ -51,10 +51,12 @@ export default function LibraryClient() {
 
   const [files, setFiles] = useState<LibraryFileItem[]>([]);
   const [canManage, setCanManage] = useState(false);
-  const [categories, setCategories] = useState<string[]>([]);
+  const [folders, setFolders] = useState<LibraryFolder[]>([]);
   const [loading, setLoading] = useState(true);
   const [q, setQ] = useState('');
   const [category, setCategory] = useState('');
+  const [folderDialog, setFolderDialog] = useState<{ mode: 'create' | 'rename'; id?: string; value: string } | null>(null);
+  const [folderBusy, setFolderBusy] = useState(false);
   const [sort, setSort] = useState('created_at');
   const [dir, setDir] = useState<'asc' | 'desc'>('desc');
 
@@ -83,12 +85,12 @@ export default function LibraryClient() {
       .finally(() => setLoading(false));
   }, [q, category, sort, dir]);
 
-  const loadCategories = useCallback(() => {
-    libraryApi.categories().then(setCategories).catch(() => { /* keep previous */ });
+  const loadFolders = useCallback(() => {
+    libraryApi.folders().then(setFolders).catch(() => { /* keep previous */ });
   }, []);
 
   useEffect(() => { void load(); }, [load]);
-  useEffect(() => { void loadCategories(); }, [loadCategories]);
+  useEffect(() => { void loadFolders(); }, [loadFolders]);
 
   // Debounce the free-text search so we don't hit the API on every keystroke.
   const [queryInput, setQueryInput] = useState('');
@@ -97,10 +99,13 @@ export default function LibraryClient() {
     return () => clearTimeout(id);
   }, [queryInput]);
 
+  // Folder names drive the upload/edit pickers; the built-in suggestions stay
+  // so a first-time teacher can still start from «دوسيات» / «أوراق عمل».
+  const folderNames = useMemo(() => folders.map((f) => f.name), [folders]);
   const categoryOptions = useMemo(() => {
-    const set = new Set([...categories, ...SUGGESTED_CATEGORIES]);
+    const set = new Set([...folderNames, ...SUGGESTED_CATEGORIES]);
     return Array.from(set);
-  }, [categories]);
+  }, [folderNames]);
 
   // ─── Uploads ────────────────────────────────────────────────────
 
@@ -114,7 +119,7 @@ export default function LibraryClient() {
       );
       setUploads((prev) => prev.map((u) => (u.id === item.id ? { ...u, status: 'done', progress: 100 } : u)));
       void load();
-      void loadCategories();
+      void loadFolders();
       // Remove the finished row shortly after, so the list stays tidy.
       setTimeout(() => setUploads((prev) => prev.filter((u) => u.id !== item.id)), 4000);
     } catch (err) {
@@ -122,7 +127,7 @@ export default function LibraryClient() {
       setUploads((prev) => prev.map((u) => (u.id === item.id ? { ...u, status: 'error', error: msg } : u)));
       toast.error(`${item.file.name}: ${msg}`);
     }
-  }, [load, loadCategories, uploadCategory, t]);
+  }, [load, loadFolders, uploadCategory, t]);
 
   const onFilesSelected = (event: React.ChangeEvent<HTMLInputElement>) => {
     const selected = Array.from(event.target.files || []);
@@ -161,7 +166,7 @@ export default function LibraryClient() {
       setFiles((prev) => prev.map((f) => (f.id === updated.id ? { ...f, ...updated } : f)));
       toast.success(t('تم الحفظ', 'Saved'));
       setEditing(null);
-      void loadCategories();
+      void loadFolders();
     } catch (err) {
       toast.error(getApiErrorMessage(err, t('تعذر الحفظ', 'Could not save')));
     } finally {
@@ -178,6 +183,40 @@ export default function LibraryClient() {
     } catch (err) {
       toast.error(getApiErrorMessage(err, t('تعذر الحذف', 'Could not delete')));
     }
+  };
+
+  const saveFolder = async () => {
+    if (!folderDialog) return;
+    const name = folderDialog.value.trim();
+    if (!name) { toast.error(t('اكتب اسم المجلد', 'Enter a folder name')); return; }
+    setFolderBusy(true);
+    try {
+      if (folderDialog.mode === 'create') {
+        await libraryApi.createFolder(name);
+        toast.success(t('تم إنشاء المجلد', 'Folder created'));
+      } else if (folderDialog.id) {
+        const current = folders.find((f) => f.id === folderDialog.id);
+        await libraryApi.updateFolder(folderDialog.id, name);
+        if (current && category === current.name) setCategory(name);
+        toast.success(t('تم تعديل المجلد', 'Folder renamed'));
+      }
+      setFolderDialog(null);
+      void loadFolders();
+      void load();
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, t('تعذر حفظ المجلد', 'Could not save the folder')));
+    } finally { setFolderBusy(false); }
+  };
+
+  const removeFolder = async (folder: LibraryFolder) => {
+    if (!(await confirmDialog({ description: t(`حذف مجلد «${folder.name}»؟ لن تُحذف الملفات، ستصبح غير مصنّفة.`, `Delete the folder “${folder.name}”? Files are kept and become uncategorised.`) }))) return;
+    try {
+      await libraryApi.deleteFolder(folder.id);
+      if (category === folder.name) setCategory('');
+      toast.success(t('تم حذف المجلد', 'Folder deleted'));
+      void loadFolders();
+      void load();
+    } catch (err) { toast.error(getApiErrorMessage(err, t('تعذر حذف المجلد', 'Could not delete the folder'))); }
   };
 
   const saveSharing = async (courseIds: string[], groupIds: string[]) => {
@@ -227,7 +266,7 @@ export default function LibraryClient() {
           {canManage && (
             <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
               <div className="flex-1 space-y-1.5">
-                <Label className="text-xs">{t('التصنيف عند الرفع (اختياري)', 'Category on upload (optional)')}</Label>
+                <Label className="text-xs">{t('المجلد عند الرفع (اختياري)', 'Folder on upload (optional)')}</Label>
                 <Input
                   list="library-category-suggestions"
                   value={uploadCategory}
@@ -306,10 +345,6 @@ export default function LibraryClient() {
             className="h-10 ps-9"
           />
         </div>
-        <Select value={category} onChange={(e) => setCategory(e.target.value)} className="h-10 sm:w-48">
-          <option value="">{t('كل التصنيفات', 'All categories')}</option>
-          {categoryOptions.map((c) => <option key={c} value={c}>{c}</option>)}
-        </Select>
         <Select
           value={`${sort}:${dir}`}
           onChange={(e) => { const [s, d] = e.target.value.split(':'); setSort(s); setDir(d as 'asc' | 'desc'); }}
@@ -321,6 +356,47 @@ export default function LibraryClient() {
           <option value="title:desc">{t('الاسم (ي - أ)', 'Name (Z–A)')}</option>
           <option value="size:desc">{t('الأكبر حجماً', 'Largest first')}</option>
         </Select>
+      </div>
+
+      {/* ── Folders (المجلدات) ── */}
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={() => setCategory('')}
+          className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-colors ${category === '' ? 'border-teal-500 bg-teal-50 text-teal-700' : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50'}`}
+        >
+          <Folder className="h-3.5 w-3.5" />{t('كل الملفات', 'All files')}
+        </button>
+        {folders.map((f) => {
+          const active = category === f.name;
+          return (
+            <span key={f.id} className={`inline-flex items-center overflow-hidden rounded-full border text-xs font-semibold transition-colors ${active ? 'border-teal-500 bg-teal-50 text-teal-700' : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50'}`}>
+              <button type="button" onClick={() => setCategory(f.name)} className="inline-flex items-center gap-1.5 px-3.5 py-1.5">
+                <FolderOpen className="h-3.5 w-3.5" />{f.name}
+                {typeof f.files_count === 'number' && <span className={active ? 'text-teal-500' : 'text-gray-400'}>({f.files_count})</span>}
+              </button>
+              {canManage && (
+                <>
+                  <button type="button" onClick={() => setFolderDialog({ mode: 'rename', id: f.id, value: f.name })} className="px-1.5 py-1.5 text-gray-400 hover:text-teal-700" aria-label={t('إعادة تسمية المجلد', 'Rename folder')}>
+                    <Pencil className="h-3 w-3" />
+                  </button>
+                  <button type="button" onClick={() => { void removeFolder(f); }} className="pe-2.5 ps-0.5 py-1.5 text-gray-400 hover:text-red-500" aria-label={t('حذف المجلد', 'Delete folder')}>
+                    <Trash2 className="h-3 w-3" />
+                  </button>
+                </>
+              )}
+            </span>
+          );
+        })}
+        {canManage && (
+          <button
+            type="button"
+            onClick={() => setFolderDialog({ mode: 'create', value: '' })}
+            className="inline-flex items-center gap-1.5 rounded-full border border-dashed border-teal-300 px-3.5 py-1.5 text-xs font-semibold text-teal-700 hover:bg-teal-50"
+          >
+            <FolderPlus className="h-3.5 w-3.5" />{t('مجلد جديد', 'New folder')}
+          </button>
+        )}
       </div>
 
       {/* ── Files ── */}
@@ -423,7 +499,7 @@ export default function LibraryClient() {
               <Input value={editTitle} onChange={(e) => setEditTitle(e.target.value)} className="h-10" />
             </div>
             <div className="space-y-1.5">
-              <Label className="text-xs">{t('التصنيف', 'Category')}</Label>
+              <Label className="text-xs">{t('المجلد', 'Folder')}</Label>
               <Input list="library-category-suggestions-edit" value={editCategory} onChange={(e) => setEditCategory(e.target.value)} className="h-10" />
               <datalist id="library-category-suggestions-edit">
                 {categoryOptions.map((c) => <option key={c} value={c} />)}
@@ -438,6 +514,32 @@ export default function LibraryClient() {
             <Button variant="ghost" onClick={() => setEditing(null)}>{t('إلغاء', 'Cancel')}</Button>
             <Button onClick={saveEdit} disabled={saving} className="gap-2">
               {saving && <Loader2 className="h-4 w-4 animate-spin" />}{t('حفظ', 'Save')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* ── Folder create/rename ── */}
+      <Dialog open={!!folderDialog} onOpenChange={(open) => !open && setFolderDialog(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{folderDialog?.mode === 'rename' ? t('إعادة تسمية المجلد', 'Rename folder') : t('مجلد جديد', 'New folder')}</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-1.5">
+            <Label className="text-xs">{t('اسم المجلد', 'Folder name')}</Label>
+            <Input
+              autoFocus
+              value={folderDialog?.value ?? ''}
+              onChange={(e) => setFolderDialog((prev) => (prev ? { ...prev, value: e.target.value } : prev))}
+              onKeyDown={(e) => { if (e.key === 'Enter') void saveFolder(); }}
+              placeholder={t('مثال: دوسيات', 'e.g. Worksheets')}
+              className="h-10"
+            />
+          </div>
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setFolderDialog(null)}>{t('إلغاء', 'Cancel')}</Button>
+            <Button onClick={saveFolder} disabled={folderBusy} className="gap-2">
+              {folderBusy && <Loader2 className="h-4 w-4 animate-spin" />}{t('حفظ', 'Save')}
             </Button>
           </DialogFooter>
         </DialogContent>

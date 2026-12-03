@@ -310,6 +310,7 @@ Route::prefix('v1')->group(function () {
             // Reading is open to enrolled students; management is staff-only.
             Route::get('library/files', [LibraryFileController::class, 'index']);
             Route::get('library/categories', [LibraryFileController::class, 'categories']);
+            Route::get('library/folders', [LibraryFileController::class, 'folders']);
             Route::get('library/files/{id}/ticket', [LibraryFileController::class, 'ticket']);
             Route::get('lessons/{lesson}/library-files', [LibraryFileController::class, 'lessonFiles']);
             Route::middleware('role:teacher,owner,admin')->group(function () {
@@ -317,6 +318,9 @@ Route::prefix('v1')->group(function () {
                 Route::put('library/files/{id}', [LibraryFileController::class, 'update']);
                 Route::delete('library/files/{id}', [LibraryFileController::class, 'destroy']);
                 Route::put('library/files/{id}/groups', [LibraryFileController::class, 'assignGroups']);
+                Route::post('library/folders', [LibraryFileController::class, 'storeFolder']);
+                Route::put('library/folders/{id}', [LibraryFileController::class, 'updateFolder']);
+                Route::delete('library/folders/{id}', [LibraryFileController::class, 'destroyFolder']);
                 Route::post('lessons/{lesson}/library-files', [LibraryFileController::class, 'attachLesson']);
                 Route::delete('lessons/{lesson}/library-files/{fileId}', [LibraryFileController::class, 'detachLesson']);
             });
