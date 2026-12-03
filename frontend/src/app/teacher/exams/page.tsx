@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input';
 import { Loader2, CheckCircle2, ClipboardList, FileCheck2, Clock, X, Sparkles, HelpCircle, ExternalLink, Plus, Copy } from 'lucide-react';
 import { toast } from 'sonner';
 import { getApiErrorMessage } from '@/services/api';
+import { sortNewestFirst } from '@/lib/exam-display';
 import { InteractiveHtmlQuestion } from '@/components/exam/interactive-html-question';
 import { DuplicateDialog } from '@/components/content/duplicate-dialog';
 
@@ -144,9 +145,7 @@ export default function TeacherExamsPage() {
       const d = await res.json();
       // This is a working set for grading, not a delivery order: newest exam
       // first so the teacher's latest work is never buried behind old ones.
-      const list = (d.exams || []).slice().sort(
-        (a: any, b: any) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime(),
-      );
+      const list = sortNewestFirst<any>(d.exams || []);
       setExams(list);
       const map: Record<string, any[]> = {};
       const contextMap: Record<string, any> = {};

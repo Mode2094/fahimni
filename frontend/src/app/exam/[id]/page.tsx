@@ -12,6 +12,7 @@ import { Loader2, AlertTriangle, Clock, CheckCircle, Trophy, XCircle, ArrowLeft,
 import { QuestionRenderer, type AnswerValue } from '@/components/exam/question-renderer';
 import { Latex } from '@/components/exam/latex';
 import { confirmDialog } from '@/components/ui/confirm-dialog';
+import { examIntroNotice, showsExamScoreTile } from '@/lib/exam-display';
 import { toast } from 'sonner';
 
 const API = process.env.NEXT_PUBLIC_API_URL || '/api/v1';
@@ -363,7 +364,7 @@ export default function ExamPage({ params }: { params: Promise<{ id: string }> }
         <Card className="border-0 shadow-sm p-8 text-center space-y-6">
           <div className="flex h-20 w-20 items-center justify-center rounded-full bg-primary/10 mx-auto"><AlertTriangle className="h-10 w-10 text-primary" /></div>
           <h1 className="text-3xl font-bold">{exam?.title || t('اختبار', 'Exam')}</h1>
-          <div className={`grid ${ungraded && !practice ? 'grid-cols-2' : 'grid-cols-3'} gap-3 text-sm`}>
+          <div className={`grid ${examIntroNotice(exam) === null ? 'grid-cols-2' : 'grid-cols-3'} gap-3 text-sm`}>
             {practice ? (
               <>
                 <div className="p-3 rounded-xl bg-teal-50"><p className="text-xs text-teal-700/70">{t('النمط', 'Mode')}</p><p className="font-bold text-base">{t('تمرين مهارة', 'Skill practice')}</p></div>
@@ -375,7 +376,7 @@ export default function ExamPage({ params }: { params: Promise<{ id: string }> }
                 <div className="p-3 rounded-xl bg-gray-50"><p className="text-xs text-gray-400">{t('المدة', 'Duration')}</p><p className="font-bold text-lg">{exam?.duration_minutes || 0} {t('د', 'm')}</p></div>
                 <div className="p-3 rounded-xl bg-gray-50"><p className="text-xs text-gray-400">{t('الأسئلة', 'Questions')}</p><p className="font-bold text-lg">{exam?.questions_count ?? questions.length}</p></div>
                 {/* An ungraded worksheet has no mark to announce — show no score tile. */}
-                {!ungraded && (
+                {showsExamScoreTile(exam) && (
                   <div className="p-3 rounded-xl bg-gray-50">
                     <p className="text-xs text-gray-400">{t('النجاح', 'Pass')}</p>
                     <p className="font-bold text-lg">{`${exam?.pass_mark_percent || 0}%`}</p>
@@ -489,9 +490,10 @@ export default function ExamPage({ params }: { params: Promise<{ id: string }> }
               {/* An ungraded worksheet shows no "no mark" notice — it should
                   read like a normal worksheet the moment it opens, while a
                   skill practice keeps its own explanatory line. */}
-              {practice ? (
+              {examIntroNotice(exam) === 'practice' && (
                 <p className="text-gray-500">{t('تمرين مهارة بلا وقت ولا درجات — أكمله متى شئت. لا يُحتسب في معدلك ولا في ترتيب الطلاب.', 'A skill practice with no timer and no score — finish whenever you like. It never affects your average or the leaderboard.')}</p>
-              ) : !ungraded && (
+              )}
+              {examIntroNotice(exam) === 'graded' && (
                 <p className="text-gray-500">{t(`لديك ${exam?.duration_minutes || 30} دقيقة. نسبة النجاح ${exam?.pass_mark_percent ?? 0}%.`, `You have ${exam?.duration_minutes || 30} minutes. Pass mark ${exam?.pass_mark_percent ?? 0}%.`)}</p>
               )}
               {!previewMode && !practice && exam?.anti_cheat_enabled !== false && (

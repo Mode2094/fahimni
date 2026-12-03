@@ -8,10 +8,12 @@
  * pass/fail behaviour untouched.
  */
 
-export type ExamModeCarrier = {
+type ExamDisplayFields = {
   assessment_mode?: string | null;
   pass_mark_percent?: number | string | null;
-} | null | undefined;
+};
+
+export type ExamModeCarrier = ExamDisplayFields | null | undefined;
 
 /** True for an ungraded practice; false for a normal graded exam. */
 export function isPracticeExam(exam: ExamModeCarrier): boolean {
@@ -44,4 +46,44 @@ export function isUngradedExam(exam: ExamModeCarrier): boolean {
  */
 export function showsPassMark(exam: ExamModeCarrier): boolean {
   return !isUngradedExam(exam);
+}
+
+/** A payload that also carries the server's resolved `is_ungraded` flag. */
+export type ExamIntroCarrier = (ExamDisplayFields & { is_ungraded?: boolean | null }) | null | undefined;
+
+/** The server's resolved verdict wins when present; otherwise derive locally. */
+function isUngraded(exam: ExamIntroCarrier): boolean {
+  return exam?.is_ungraded ?? isUngradedExam(exam);
+}
+
+/**
+ * Does the exam start screen show a score/pass tile? A practice never does
+ * (it renders its own Mode/Time tiles) and an ungraded worksheet has no mark to
+ * announce, so it opens like a plain worksheet with two tiles only.
+ */
+export function showsExamScoreTile(exam: ExamIntroCarrier): boolean {
+  return !isPracticeExam(exam) && !isUngraded(exam);
+}
+
+/**
+ * Which explanatory line the start screen shows: the skill-practice blurb, the
+ * normal «duration / pass mark» line, or (for an ungraded worksheet) nothing.
+ */
+export function examIntroNotice(exam: ExamIntroCarrier): 'practice' | 'graded' | null {
+  if (isPracticeExam(exam)) return 'practice';
+  return isUngraded(exam) ? null : 'graded';
+}
+
+/**
+ * Newest first. Used by the teacher «الامتحانات والتصحيح» worklist so the exam
+ * they just made is never buried behind old ones. This is a display order for
+ * one screen only — the shared delivery order in the course editor and the
+ * student exam hall is untouched.
+ */
+export function sortNewestFirst<T extends { created_at?: string | null }>(items: T[]): T[] {
+  const at = (item: T) => {
+    const ts = Date.parse(item.created_at ?? '');
+    return Number.isNaN(ts) ? 0 : ts;
+  };
+  return [...items].sort((a, b) => at(b) - at(a));
 }
