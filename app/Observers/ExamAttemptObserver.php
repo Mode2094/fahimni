@@ -21,9 +21,39 @@ class ExamAttemptObserver
                 return;
             }
 
-            $status = $attempt->passed ? 'passed' : 'failed';
             $locale = $student->locale ?? 'ar';
             $isAr = $locale === 'ar';
+
+            // An ungraded exercise (a practice, or a worksheet created without
+            // a pass mark) and a submission left for manual review are never a
+            // pass or a failure. The student is only told the work was received
+            // — never a 0% or «لم تنجح».
+            $submissionOnly = $exam->isUngraded() || (bool) $attempt->needs_review;
+
+            if ($submissionOnly) {
+                $this->notifier->notify(
+                    notifiable: $student,
+                    type: 'exam.submitted',
+                    title: $isAr
+                        ? "تم تسليم التمرين: {$exam->title}"
+                        : "Exercise submitted: {$exam->title}",
+                    body: $isAr
+                        ? 'تم استلام تسليمك وسيطّلع عليه معلمك.'
+                        : 'Your submission was received and your teacher will review it.',
+                    tenantId: $attempt->tenant_id,
+                    data: [
+                        'attempt_id' => $attempt->id,
+                        'exam_id' => $exam->id,
+                        'exam_title' => $exam->title,
+                        'needs_review' => (bool) $attempt->needs_review,
+                        'ungraded' => $exam->isUngraded(),
+                    ],
+                );
+
+                return;
+            }
+
+            $status = $attempt->passed ? 'passed' : 'failed';
 
             $this->notifier->notify(
                 notifiable: $student,
