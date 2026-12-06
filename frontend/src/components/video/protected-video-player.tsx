@@ -111,11 +111,50 @@ function ProtectedVideoPlayer({ videoId, onProgress }, ref) {
     return () => document.removeEventListener('fullscreenchange', onFs);
   }, []);
 
+  /* أحداث ملء الشاشة الأصلية لعنصر <video> — المسار الوحيد على iPhone Safari،
+     وهو الذي يدير دوران الجهاز تلقائياً لمشاهدة الفيديو أفقياً. */
+  useEffect(() => {
+    const v = videoRef.current;
+    if (!v) return;
+    const onBegin = () => setIsFullscreen(true);
+    const onEnd = () => setIsFullscreen(false);
+    v.addEventListener('webkitbeginfullscreen', onBegin);
+    v.addEventListener('webkitendfullscreen', onEnd);
+    return () => {
+      v.removeEventListener('webkitbeginfullscreen', onBegin);
+      v.removeEventListener('webkitendfullscreen', onEnd);
+    };
+  }, [playback]);
+
   const toggleFullscreen = () => {
+    const container = containerRef.current;
+    const video = videoRef.current as
+      | (HTMLVideoElement & {
+          webkitEnterFullscreen?: () => void;
+          webkitExitFullscreen?: () => void;
+          webkitDisplayingFullscreen?: boolean;
+        })
+      | null;
+
     if (document.fullscreenElement) {
-      document.exitFullscreen().catch(() => {});
-    } else {
-      containerRef.current?.requestFullscreen().catch(() => {});
+      document.exitFullscreen?.().catch(() => {});
+      return;
+    }
+
+    if (video?.webkitDisplayingFullscreen && video.webkitExitFullscreen) {
+      video.webkitExitFullscreen();
+      return;
+    }
+
+    // iPhone Safari has no Element.requestFullscreen; fall back to the video
+    // element's own fullscreen, which rotates to landscape by itself.
+    if (container?.requestFullscreen) {
+      container.requestFullscreen().catch(() => {});
+      return;
+    }
+
+    if (video?.webkitEnterFullscreen) {
+      video.webkitEnterFullscreen();
     }
   };
 

@@ -203,7 +203,7 @@ export default function TeacherExamsPage() {
       });
       const d = await res.json();
       if (!res.ok) { toast.error(d.message || t('تعذر حفظ التصحيح', 'Could not save the grades')); return; }
-      toast.success(t('تم حفظ التصحيح وإشعار الطالب', 'Grades saved and the student was notified'));
+      toast.success(t('تم حفظ التصحيح', 'Grades saved'));
       setSelected(null);
       load();
     } catch (err) { toast.error(getApiErrorMessage(err, t('تعذر حفظ التصحيح', 'Could not save the grades'))); }

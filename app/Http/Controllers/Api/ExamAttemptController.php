@@ -1022,27 +1022,10 @@ class ExamAttemptController extends Controller
             );
         }
 
-        // The student is told the review happened. An ungraded exercise has no
-        // pass/fail, so it stays a submission acknowledgement — never a 0%.
-        $isAr = ($attempt->student->locale ?? 'ar') === 'ar';
-        $submissionOnly = $exam->isUngraded();
-
-        app(NotificationService::class)->notify(
-            notifiable: $attempt->student,
-            type: 'exam.graded',
-            title: $submissionOnly
-                ? ($isAr ? "تم تسليم التمرين: {$exam->title}" : "Exercise submitted: {$exam->title}")
-                : ($isAr
-                    ? ($passed ? "نجحت في الاختبار: {$exam->title}" : "لم تنجح في الاختبار: {$exam->title}")
-                    : 'Exam '.($passed ? 'passed' : 'failed').': '.($exam->title ?? '')),
-            body: $submissionOnly
-                ? ($isAr ? 'اطّلع معلمك على تسليمك.' : 'Your teacher has reviewed your submission.')
-                : ($isAr
-                    ? "تم تصحيح اختبارك '{$exam->title}'. نتيجتك: {$percentage}%"
-                    : "Your exam '{$exam->title}' has been graded. Score: {$percentage}%"),
-            tenantId: $exam->tenant_id,
-            data: ['exam_id' => $exam->id, 'attempt_id' => $attempt->id, 'percentage' => $percentage, 'ungraded' => $submissionOnly],
-        );
+        // Deliberately NO student notification here. A teacher opening or
+        // grading a submission is a silent, internal action — the student is
+        // told once, at the moment they submit (see ExamAttemptObserver). The
+        // counters still clear because `needs_review` was set to false above.
 
         return response()->json([
             'attempt' => new ExamAttemptResource($attempt->fresh(['answers'])),

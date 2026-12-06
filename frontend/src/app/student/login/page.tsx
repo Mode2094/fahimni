@@ -115,7 +115,15 @@ function StudentLoginPageInner() {
       persistRemember();
       await finishLogin();
     } catch (error: any) {
-      setErr(error?.response?.data?.message || error?.message || (locale === 'ar' ? 'فشل الدخول' : 'Login failed'));
+      // تُعيد الواجهة الخلفية رسالة حد الأجهزة بالإنجليزية؛ نعرضها بالعربية.
+      const apiMessage = error?.response?.data?.message;
+      if (typeof apiMessage === 'string' && apiMessage.includes('Device limit reached')) {
+        setErr(locale === 'ar'
+          ? 'وصلت الحد الأقصى للأجهزة المسموحة. تواصل مع معلمك لإعادة تعيين أجهزتك.'
+          : apiMessage);
+      } else {
+        setErr(apiMessage || error?.message || (locale === 'ar' ? 'فشل الدخول' : 'Login failed'));
+      }
       setCaptchaKey((k) => k + 1);
     }
     setLoad(false);
