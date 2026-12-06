@@ -65,7 +65,10 @@ const STUDENT_MANIFEST = {
   scope: '/',
   id: '/',
   display: 'standalone',
-  orientation: 'portrait',
+  // «any» lets an installed student app rotate with the device, so a lesson
+  // video can be watched in landscape. A hard «portrait» lock made every screen
+  // — including the video player — impossible to turn sideways.
+  orientation: 'any',
   background_color: '#ffffff',
   theme_color: '#0d9488',
   lang: 'ar',

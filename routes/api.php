@@ -871,6 +871,7 @@ Route::prefix('v1')->group(function () {
                 Route::post('students/{student}/device-limit', [TeacherDeviceController::class, 'setStudentLimit']);
                 Route::delete('students/{student}/device-limit', [TeacherDeviceController::class, 'removeStudentLimit']);
                 Route::post('students/{student}/reset-devices', [TeacherDeviceController::class, 'resetDevices']);
+                Route::delete('students/{student}', [TeacherDeviceController::class, 'destroyStudent']);
                 Route::get('file-policy', [TeacherFilePolicyController::class, 'policy']);
                 Route::put('file-policy', [TeacherFilePolicyController::class, 'updatePolicy']);
             });

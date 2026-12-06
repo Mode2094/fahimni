@@ -11,9 +11,12 @@ use App\Models\StudentAchievement;
 use App\Models\StudentDeviceLimit;
 use App\Models\StudentPoint;
 use App\Models\TenantSetting;
+use App\Models\TenantUser;
 use App\Models\User;
 use App\Models\UserDevice;
 use App\Services\StudentGamificationService;
+use App\Services\StudentSeatService;
+use App\Support\AuditLogger;
 use App\Support\DevicePolicy;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -272,6 +275,70 @@ class TeacherDeviceController extends Controller
             ->delete();
 
         return response()->json(['message' => 'Student limit removed — using platform default.']);
+    }
+
+    /**
+     * حذف حساب طالب من هذه المنصة (حذف ناعم قابل للاستعادة).
+     *
+     * A teacher who sees a duplicated or stray student account (a student who
+     * re-registered with a new code) can remove it here. The account is
+     * soft-deleted — rows, results and history are preserved for audit — and
+     * its enrollments in THIS workspace are archived so the plan seat is
+     * released. It never touches an account that also belongs to another
+     * workspace, and never a staff or super-admin account.
+     */
+    public function destroyStudent(Request $request, string $studentId): JsonResponse
+    {
+        $this->ensureTeacher($request);
+
+        $tenantId = $this->tenantId($request);
+
+        $student = User::whereHas('tenantPivots', fn ($q) => $q
+                ->withoutGlobalScope('tenant')
+                ->where('tenant_id', $tenantId)
+                ->where('role', 'student'))
+            ->findOrFail($studentId);
+
+        if ((string) $request->user()->id === (string) $student->id || $student->is_super_admin) {
+            return response()->json(['message' => 'You cannot delete this account.'], 422);
+        }
+
+        // An account shared with another workspace is not ours to delete:
+        // removing it here would lock the student out elsewhere.
+        $otherMemberships = TenantUser::withoutGlobalScope('tenant')
+            ->where('user_id', $student->id)
+            ->where('tenant_id', '!=', $tenantId)
+            ->where('status', 'active')
+            ->count();
+
+        if ($otherMemberships > 0) {
+            return response()->json([
+                'message' => 'This account also belongs to another workspace and cannot be deleted from here.',
+            ], 422);
+        }
+
+        // Release the seat this account held here. Enrollments are archived
+        // (never hard-deleted), so progress and results stay for audit.
+        Enrollment::where('tenant_id', $tenantId)
+            ->where('user_id', $student->id)
+            ->whereIn('status', Enrollment::EFFECTIVE_STATUSES)
+            ->update(['status' => 'archived', 'archived_at' => now()]);
+
+        StudentDeviceLimit::where('tenant_id', $tenantId)->where('student_id', $student->id)->delete();
+        UserDevice::where('tenant_id', $tenantId)->where('user_id', $student->id)->delete();
+
+        $student->increment('auth_version');
+        $student->tokens()->delete();
+        $student->delete(); // soft delete — the row is kept for audits
+
+        app(StudentSeatService::class)->flushUsageCache($tenantId);
+
+        AuditLogger::log($request, 'teacher.student_deleted', 'user', $student->id, [
+            'email' => $student->email,
+            'tenant_id' => $tenantId,
+        ]);
+
+        return response()->json(['message' => 'Student deleted.']);
     }
 
     public function resetDevices(Request $request, string $studentId): JsonResponse

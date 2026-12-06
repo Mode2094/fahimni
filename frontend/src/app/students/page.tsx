@@ -17,7 +17,7 @@ import { EmptyState } from '@/components/ui/empty-state';
 import {
   Users, Loader2, MonitorSmartphone, RotateCcw, Settings2, Search, Mail, Calendar,
   BookOpen, Award, TrendingUp, XCircle, CheckCircle2, UserX, Clock, Smartphone, Star,
-  Coins, Trophy, Activity as ActivityIcon, History, Ticket, Play,
+  Coins, Trophy, Activity as ActivityIcon, History, Ticket, Play, Trash2,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { getApiErrorMessage } from '@/services/api';
@@ -125,6 +125,31 @@ function StudentsPageInner() {
       if (profile?.id === s.id) openProfile(s);
       load();
     } catch (err) { toast.error(getApiErrorMessage(err, t('تعذر إزالة الصلاحية', 'Could not remove the override'))); }
+    setBusyId('');
+  };
+
+  // حذف حساب طالب مكرّر/شارد (طالب سجّل بالكود ثم أنشأ حساباً جديداً). الحذف
+  // ناعم وقابل للاستعادة من الإدارة: تُحفظ النتائج والسجل وتُؤرشف التسجيلات
+  // ليُحرَّر المقعد.
+  const deleteStudent = async (s: any) => {
+    if (!(await confirmDialog({
+      danger: true,
+      title: t('حذف حساب الطالب', 'Delete student account'),
+      confirmLabel: t('حذف الحساب', 'Delete account'),
+      description: t(
+        `سيتم حذف حساب «${s.name}» وإزالة تسجيلاته من كورسات منصتك. تُحفظ النتائج وسجل النشاط للمراجعة، ويُحرَّر المقعد. لا يمكن التراجع من هنا.`,
+        `Deletes ${s.name}'s account and removes their enrollments from your courses. Results and activity stay for review and the seat is freed. This cannot be undone from here.`,
+      ),
+    }))) return;
+    setBusyId(s.id);
+    try {
+      const res = await fetch(`${API}/teacher/students/${s.id}`, { method: 'DELETE', headers: headers() });
+      if (!res.ok) throw new Error();
+      toast.success(t(`تم حذف حساب ${s.name}`, `${s.name}'s account was deleted`));
+      if (profile?.id === s.id) setProfile(null);
+      load();
+      loadSeats();
+    } catch (err) { toast.error(getApiErrorMessage(err, t('تعذر حذف الحساب', 'Could not delete the account'))); }
     setBusyId('');
   };
 
@@ -320,6 +345,7 @@ function StudentsPageInner() {
                       <Button size="sm" variant="outline" className="gap-1 rounded-full text-xs" onClick={() => openLimit(s)} disabled={busyId === s.id}><Settings2 className="h-3.5 w-3.5" />{t('الحد', 'Limit')}</Button>
                       <Button size="sm" variant="outline" className="gap-1 rounded-full text-xs text-red-600 border-red-100 hover:bg-red-50" onClick={() => resetDevices(s)} disabled={busyId === s.id}><RotateCcw className="h-3.5 w-3.5" />{t('إعادة الأجهزة', 'Reset')}</Button>
                       {s.override && <Button size="sm" variant="ghost" className="gap-1 rounded-full text-xs text-gray-500" onClick={() => clearOverride(s)} disabled={busyId === s.id}><XCircle className="h-3.5 w-3.5" />{t('إزالة', 'Remove')}</Button>}
+                      <Button size="sm" variant="ghost" className="gap-1 rounded-full text-xs text-red-600 hover:bg-red-50" onClick={() => deleteStudent(s)} disabled={busyId === s.id}><Trash2 className="h-3.5 w-3.5" />{t('حذف', 'Delete')}</Button>
                     </div>
                   </div>
                 </CardContent>
@@ -477,6 +503,7 @@ function StudentsPageInner() {
                 <Button variant="outline" size="sm" className="gap-1.5 rounded-full" onClick={() => { setLimitTarget({ id: profile.id, name: profile.name, email: profile.email, devices_count: profile.devices?.length || 0, max_devices: profile.max_devices }); setLimitVal(String(profile.max_devices)); setProfile(null); }}><Settings2 className="h-3.5 w-3.5" />{t('تحديد الحد', 'Set limit')}</Button>
                 <Button variant="outline" size="sm" className="gap-1.5 rounded-full text-red-600 border-red-100 hover:bg-red-50" onClick={() => resetDevices(profile)} disabled={busyId === profile.id}><RotateCcw className="h-3.5 w-3.5" />{t('إعادة تعيين الأجهزة', 'Reset devices')}</Button>
                 {profile.override && <Button variant="ghost" size="sm" className="gap-1.5 rounded-full" onClick={() => clearOverride(profile)} disabled={busyId === profile.id}><XCircle className="h-3.5 w-3.5" />{t('إزالة الصلاحية', 'Remove grant')}</Button>}
+                <Button variant="ghost" size="sm" className="gap-1.5 rounded-full text-red-600 hover:bg-red-50" onClick={() => deleteStudent(profile)} disabled={busyId === profile.id}><Trash2 className="h-3.5 w-3.5" />{t('حذف الحساب', 'Delete account')}</Button>
                 <Button variant="ghost" size="sm" className="gap-1.5 rounded-full text-gray-400" onClick={() => setProfile(null)}><Clock className="h-3.5 w-3.5" />{t('آخر دخول', 'Last login')}: {profile.last_login_at ? new Date(profile.last_login_at).toLocaleString() : '—'}</Button>
               </div>
             </div>
