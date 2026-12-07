@@ -484,8 +484,8 @@ export default function LearnPage({ params }: { params: Promise<{ id: string }> 
   };
 
   return (
-    <div className="flex flex-col lg:flex-row h-[calc(100dvh-4rem)] max-lg:h-[calc(100dvh-8.5rem)] -m-4 sm:-m-6 lg:-m-8">
-      <div className="order-2 lg:order-1 w-full lg:w-80 xl:w-96 border-t lg:border-t-0 lg:border-e bg-card overflow-y-auto shrink-0 max-h-[45vh] lg:max-h-none">
+    <div data-testid="course-player-layout" className="flex flex-col lg:flex-row h-[calc(100dvh-4rem)] max-lg:h-[calc(100dvh-8.5rem)] -m-4 sm:-m-6 lg:-m-8">
+      <div data-testid="course-curriculum" className="order-2 lg:order-1 w-full lg:w-80 xl:w-96 border-t lg:border-t-0 lg:border-e bg-card overflow-y-auto shrink-0 max-h-[45vh] lg:max-h-none">
         <div className="p-4 border-b"><h1 className="font-semibold">{data.course?.title || ''}</h1><p className="text-sm text-gray-500">{plural.lessons(data.sections?.reduce((a: number, s: any) => a + s.lessons.length, 0) || 0, locale)}</p></div>
         <div className="p-3 border-b">
           <div className="relative">
@@ -536,7 +536,12 @@ export default function LearnPage({ params }: { params: Promise<{ id: string }> 
           </div>
         ))}
       </div>
-      <div className="order-1 lg:order-2 flex-1 flex flex-col min-w-0">
+      {/* min-h-0 is load-bearing on phones: without it this flex column keeps
+          its content height (`min-height: auto`), the fixed-height player
+          overflows, and the units/lessons panel + prev/next buttons are pushed
+          far below the fold. It lets the column shrink so the lesson body
+          scrolls inside the viewport instead of the whole page. */}
+      <div className="order-1 lg:order-2 flex-1 flex flex-col min-w-0 min-h-0">
         {preview && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 bg-violet-600 px-4 py-2.5 text-sm text-white" role="status">
             <Eye className="h-4 w-4 shrink-0" />
