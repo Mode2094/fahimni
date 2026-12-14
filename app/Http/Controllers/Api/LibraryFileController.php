@@ -18,7 +18,7 @@ use App\Traits\AuthorizesTenantAccess;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
-use Symfony\Component\HttpFoundation\StreamedResponse;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Symfony\Component\Uid\UuidV7;
 
 /**
@@ -479,10 +479,11 @@ class LibraryFileController extends Controller
     }
 
     /**
-     * Token endpoint consumed by the <iframe>/<a> (no Authorization header).
-     * Verifies the signed token, re-checks access, guards the path and streams.
+     * Token endpoint consumed by the PDF.js fetch / <img> / <a> (no
+     * Authorization header). Verifies the signed token, re-checks access,
+     * guards the path and streams the file.
      */
-    public function download(Request $request, string $id): StreamedResponse|JsonResponse
+    public function download(Request $request, string $id): BinaryFileResponse|JsonResponse
     {
         $file = LibraryFile::withoutTenant()->findOrFail($id);
 
@@ -543,7 +544,7 @@ class LibraryFileController extends Controller
 
         $name = $file->original_name ?? basename($file->storage_path);
 
-        return $disk->response($file->storage_path, $name, [
+        return response()->file($disk->path($file->storage_path), [
             'Content-Disposition' => $disposition.'; filename="'.rawurlencode($name).'"',
             'Content-Type' => $this->resolveMimeType($file),
             'X-Content-Type-Options' => 'nosniff',

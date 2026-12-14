@@ -11,7 +11,7 @@ use App\Support\StoragePathGuard;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
-use Symfony\Component\HttpFoundation\StreamedResponse;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 class FileDownloadController extends Controller
 {
@@ -71,7 +71,7 @@ class FileDownloadController extends Controller
     }
 
     /**
-     * Media endpoint (no Authorization header possible for <iframe>/<a>):
+     * Media endpoint (no Authorization header possible for <img>/PDF.js fetch):
      * verifies the signed token, checks access rules and the teacher's download
      * policy, then streams the file.
      *
@@ -81,7 +81,7 @@ class FileDownloadController extends Controller
      * enabled, inline otherwise). Permissions are always re-checked here — the
      * mode is a hint, never an authorization.
      */
-    public function download(Request $request, string $lessonId): StreamedResponse|JsonResponse
+    public function download(Request $request, string $lessonId): BinaryFileResponse|JsonResponse
     {
         $lesson = Lesson::with(['section.course', 'contents.file'])
             ->findOrFail($lessonId);
@@ -164,9 +164,20 @@ class FileDownloadController extends Controller
 
         $name = $file->original_name ?? basename($file->storage_path);
 
-        return $disk->response($file->storage_path, $name, [
+        return $this->fileResponse($disk, $file->storage_path, $name, $disposition, $this->resolveMimeType($file));
+    }
+
+    /**
+     * Serve the stored file with `Accept-Ranges`/`Range` support so a large PDF
+     * renders progressively and an interrupted download can resume. The bytes
+     * are only ever reachable through the signed, user-bound token checked
+     * above; no permanent public URL is ever produced.
+     */
+    private function fileResponse($disk, string $path, string $name, string $disposition, string $mime): BinaryFileResponse
+    {
+        return response()->file($disk->path($path), [
             'Content-Disposition' => $disposition.'; filename="'.rawurlencode($name).'"',
-            'Content-Type' => $this->resolveMimeType($file),
+            'Content-Type' => $mime,
             'X-Content-Type-Options' => 'nosniff',
             'Cache-Control' => 'private, no-store',
         ]);
