@@ -46,6 +46,10 @@ cf-account-token
 frontend/.env.local
 frontend/.env.*.local
 
+# PDF.js runtime assets are copied from node_modules by
+# frontend/scripts/copy-pdfjs-assets.mjs on install/build — never committed.
+/frontend/public/pdfjs
+
 # Playwright (interactive-question browser tests)
 /frontend/test-results
 /frontend/playwright-report

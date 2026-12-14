@@ -241,6 +241,31 @@ class ProtectedFileViewerTest extends TenantTestCase
         $this->assertStringContainsString('inline', (string) $res->headers->get('Content-Disposition'));
     }
 
+    public function test_preview_response_advertises_and_honours_http_range_for_large_files(): void
+    {
+        Storage::fake('local');
+
+        $teacher = $this->makeUser();
+        $tenant = $this->makeTenant();
+        $this->attachToTenant($teacher, $tenant, 'teacher');
+        $this->setDownloads($tenant, false);
+
+        $lesson = $this->makeFileLesson($tenant, 'large.pdf', 'pdf', true, 'application/pdf');
+        $token = app(FileProtectionService::class)->sign($lesson->id, $teacher->id);
+        $url = '/api/v1/lessons/'.$lesson->id.'/file?mode=inline&token='.$token;
+
+        // The PDF.js viewer streams the document with Range requests so a large
+        // file renders progressively instead of waiting for the whole download.
+        $full = $this->get($url);
+        $full->assertOk();
+        $this->assertSame('bytes', $full->headers->get('Accept-Ranges'));
+
+        $size = strlen('binary-content-large.pdf');
+        $partial = $this->get($url, ['Range' => 'bytes=0-4']);
+        $partial->assertStatus(206);
+        $this->assertSame('bytes 0-4/'.$size, $partial->headers->get('Content-Range'));
+    }
+
     public function test_an_invalid_token_is_rejected(): void
     {
         Storage::fake('local');

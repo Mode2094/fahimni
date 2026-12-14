@@ -5,10 +5,11 @@ import { Download, FileText, Loader2, Ban, ShieldCheck, RefreshCw, ImageIcon } f
 import { useAuth } from '@/store';
 import { useLocale } from '@/store/locale';
 import { Button } from '@/components/ui/button';
+import PdfDocumentViewer from '@/components/file/pdf-document-viewer';
 
 const API = process.env.NEXT_PUBLIC_API_URL || '/api/v1';
 
-/** Where the moving viewer-name tag sits inside the preview. */
+/** Where the moving viewer-name tag sits inside an image preview. */
 const MARK_POSITIONS = [
   { top: '4%', left: '4%' },
   { top: '4%', left: '58%' },
@@ -17,6 +18,31 @@ const MARK_POSITIONS = [
   { top: '44%', left: '4%' },
   { top: '44%', left: '58%' },
 ];
+
+/**
+ * Rewrite a signed file URL onto the app's own origin.
+ *
+ * The API hands out absolute URLs on `api.fahimni.me`, which is a different
+ * origin from the page and is refused as a frame (X-Frame-Options) and not
+ * covered by the page CSP. Every `/api/*` path is proxied by nginx/Next on the
+ * page's own origin (see next.config `rewrites`), so serving the file through
+ * that same-origin path keeps the request inside `connect-src 'self'` and
+ * never exposes a third-party host. Anything not under `/api/` is left as-is.
+ *
+ * Exported for unit tests.
+ */
+export function toSameOrigin(url: string | null | undefined): string | null {
+  if (!url) return url ?? null;
+  if (typeof window === 'undefined') return url;
+  try {
+    const abs = new URL(url, window.location.origin);
+    if (abs.origin === window.location.origin) return url;
+    if (!abs.pathname.startsWith('/api/')) return url;
+    return abs.pathname + abs.search + abs.hash;
+  } catch {
+    return url;
+  }
+}
 
 export type ViewerFile = {
   name?: string | null;
@@ -37,15 +63,15 @@ type Ticket = {
 };
 
 /**
- * In-app viewer for a lesson's protected file, honouring the teacher's
- * download policy and the current enrollment.
+ * In-app viewer for a lesson's or the library's protected file, honouring the
+ * teacher's download policy and the current enrollment.
  *
  * A short-lived, user-bound signed URL is fetched for every view; the raw
  * storage path is never exposed. The preview is deliberately honest: it makes
  * the document comfortable to read inside the lesson and prints the viewer's
  * name over it for traceability, but it does **not** claim to stop a native
- * browser PDF/image viewer from allowing save or print. That guarantee does not
- * exist on the open web, so it is not promised.
+ * browser PDF/image viewer from allowing save or print. PDFs are rendered with
+ * PDF.js onto our own canvas (never a browser plugin or a cross-origin frame).
  */
 export default function ProtectedFileViewer({
   file,
@@ -70,15 +96,10 @@ export default function ProtectedFileViewer({
   const headersRef = useRef(headers);
   headersRef.current = headers;
 
-  // The signed URL expires after 15 minutes; refresh well before that on
-  // long reading sessions so the frame never dies mid-document.
-  const ticketRef = useRef(ticket);
-  ticketRef.current = ticket;
-
-  const loadTicket = useCallback(async () => {
+  const loadTicket = useCallback(async (): Promise<Ticket | null> => {
     if (!file?.url) {
       setFailed(true);
-      return;
+      return null;
     }
     setLoading(true);
     setFailed(false);
@@ -89,17 +110,20 @@ export default function ProtectedFileViewer({
       const data = await res.json().catch(() => null);
       if (!res.ok || !data) {
         setFailed(true);
-        return;
+        return null;
       }
-      setTicket({
+      const next: Ticket = {
         url: data.url ?? null,
         preview_url: data.preview_url ?? null,
         download_url: data.download_url ?? null,
         previewable: !!data.previewable,
         is_downloadable: !!data.is_downloadable,
-      });
+      };
+      setTicket(next);
+      return next;
     } catch {
       setFailed(true);
+      return null;
     } finally {
       setLoading(false);
     }
@@ -108,21 +132,30 @@ export default function ProtectedFileViewer({
   useEffect(() => {
     setTicket(null);
     setFailed(false);
-    loadTicket();
+    void loadTicket();
   }, [loadTicket]);
 
-  const previewUrl = ticket?.preview_url ?? (ticket?.previewable ? ticket.url : null);
+  const previewUrl = toSameOrigin(ticket?.preview_url ?? (ticket?.previewable ? ticket.url : null));
   const downloadUrl = ticket?.download_url ?? (ticket?.is_downloadable ? ticket.url : null);
 
+  // The signed URL expires after 15 minutes; refresh well before that on long
+  // reading sessions so a late reload never hits an expired token. A refresh
+  // does NOT reset the document — the viewer keys on the document identity.
   const refreshTimer = useRef<ReturnType<typeof setInterval> | null>(null);
   useEffect(() => {
     if (!previewUrl) return;
-    refreshTimer.current = setInterval(() => loadTicket(), 10 * 60 * 1000);
+    refreshTimer.current = setInterval(() => void loadTicket(), 10 * 60 * 1000);
     return () => {
       if (refreshTimer.current) clearInterval(refreshTimer.current);
       refreshTimer.current = null;
     };
   }, [previewUrl, loadTicket]);
+
+  // Used by the PDF viewer to transparently recover from an expired token.
+  const renewPreview = useCallback(async (): Promise<string | null> => {
+    const fresh = await loadTicket();
+    return toSameOrigin(fresh?.preview_url ?? null);
+  }, [loadTicket]);
 
   // Drift the name tag so a passive screenshot is still traceable.
   useEffect(() => {
@@ -144,11 +177,18 @@ export default function ProtectedFileViewer({
     return ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg'].includes(ext || '');
   }, [file?.mime_type, file?.name]);
 
+  const isPdf = useMemo(() => {
+    const mime = (file?.mime_type || '').toLowerCase();
+    if (mime === 'application/pdf') return true;
+    const ext = (file?.name || '').split('.').pop()?.toLowerCase();
+    return ext === 'pdf';
+  }, [file?.mime_type, file?.name]);
+
   const doDownload = async () => {
     if (!downloadUrl || downloading) return;
     setDownloading(true);
     try {
-      window.location.href = downloadUrl;
+      window.location.href = downloadUrl as string;
     } finally {
       // Re-enable after a beat; navigation may not happen if blocked.
       setTimeout(() => setDownloading(false), 1500);
@@ -177,6 +217,8 @@ export default function ProtectedFileViewer({
   if (!ticket) return null;
 
   const canView = !!previewUrl;
+  const canViewPdf = canView && isPdf;
+  const canViewImage = canView && isImage;
   const canDownload = !!downloadUrl;
 
   if (!canView && !canDownload) {
@@ -191,25 +233,26 @@ export default function ProtectedFileViewer({
   return (
     <div className={className}>
       {/* ── Preview surface ── */}
-      {canView ? (
+      {canViewPdf ? (
+        <PdfDocumentViewer
+          url={previewUrl as string}
+          docKey={file?.url || (previewUrl as string)}
+          fileName={file?.name}
+          watermark={watermark}
+          renew={renewPreview}
+          t={t}
+        />
+      ) : canViewImage ? (
         <div className="relative overflow-hidden rounded-2xl border bg-slate-100">
-          {isImage ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={previewUrl as string}
-              alt={file?.name || ''}
-              draggable={false}
-              onContextMenu={(e) => e.preventDefault()}
-              onDragStart={(e) => e.preventDefault()}
-              className="mx-auto block max-h-[75vh] w-auto select-none"
-            />
-          ) : (
-            <iframe
-              src={`${previewUrl}#toolbar=0&navpanes=0&scrollbar=1&view=FitH`}
-              title={file?.name || t('ملف الدرس', 'Lesson file')}
-              className="h-[75vh] w-full bg-white"
-            />
-          )}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={previewUrl as string}
+            alt={file?.name || ''}
+            draggable={false}
+            onContextMenu={(e) => e.preventDefault()}
+            onDragStart={(e) => e.preventDefault()}
+            className="mx-auto block max-h-[75vh] w-auto select-none"
+          />
 
           {/* Moving, viewer-bound name tag — deters casual resharing and makes
               a leaked copy attributable. It is not a content lock. */}
@@ -237,7 +280,7 @@ export default function ProtectedFileViewer({
           </Button>
         )}
         {canView && (
-          <Button variant="outline" onClick={loadTicket} disabled={loading} className="gap-2 rounded-full">
+          <Button variant="outline" onClick={() => void loadTicket()} disabled={loading} className="gap-2 rounded-full">
             <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
             {t('تحديث العرض', 'Refresh view')}
           </Button>

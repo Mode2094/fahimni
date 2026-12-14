@@ -465,6 +465,29 @@ class LibraryFilesTest extends TenantTestCase
         $this->assertSame('nosniff', $res->headers->get('X-Content-Type-Options'));
     }
 
+    public function test_a_library_file_supports_http_range_for_progressive_rendering(): void
+    {
+        Storage::fake('local');
+
+        $teacher = $this->makeUser();
+        $tenant = $this->makeTenant();
+        $this->attachToTenant($teacher, $tenant, 'teacher');
+        $this->attachSubscription($tenant);
+
+        $id = $this->uploadPdf($teacher, $tenant)->json('file.id');
+        $token = app(FileProtectionService::class)->signLibrary($id, $teacher->id);
+        $url = '/api/v1/library/files/'.$id.'/file?mode=inline&token='.$token;
+
+        $full = $this->get($url);
+        $full->assertOk();
+        $this->assertSame('bytes', $full->headers->get('Accept-Ranges'));
+
+        $size = strlen($this->pdfContent());
+        $partial = $this->get($url, ['Range' => 'bytes=0-3']);
+        $partial->assertStatus(206);
+        $this->assertSame('bytes 0-3/'.$size, $partial->headers->get('Content-Range'));
+    }
+
     public function test_downloads_are_hidden_by_default_and_shown_when_enabled(): void
     {
         Storage::fake('local');
