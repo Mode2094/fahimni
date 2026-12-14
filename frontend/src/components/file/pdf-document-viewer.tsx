@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { CSSProperties } from 'react';
 import { AlertTriangle, ChevronDown, ChevronUp, Loader2, RotateCw, ZoomIn, ZoomOut } from 'lucide-react';
 import type { PDFDocumentProxy, RenderTask } from 'pdfjs-dist';
 import { Button } from '@/components/ui/button';
@@ -31,6 +32,17 @@ const STANDARD_FONT_URL = '/pdfjs/standard_fonts/';
 
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 4;
+
+/**
+ * Corners the viewer-name tag drifts between, so a passive screenshot is still
+ * attributable. Positions are relative to the document area (never the toolbar).
+ */
+const MARK_POSITIONS: CSSProperties[] = [
+  { top: '6%', left: '6%' },
+  { top: '6%', right: '6%' },
+  { bottom: '6%', right: '6%' },
+  { bottom: '6%', left: '6%' },
+];
 
 let workerConfigured = false;
 
@@ -81,6 +93,13 @@ export default function PdfDocumentViewer({ url, docKey, fileName, watermark, re
   const [zoom, setZoom] = useState(1);
   const [fitScale, setFitScale] = useState(1);
   const [currentPage, setCurrentPage] = useState(1);
+  const [mark, setMark] = useState(0);
+
+  // Drift the viewer-name tag so a passive screenshot is still traceable.
+  useEffect(() => {
+    const id = setInterval(() => setMark((p) => (p + 1) % MARK_POSITIONS.length), 30000);
+    return () => clearInterval(id);
+  }, []);
 
   // Latest signed URL + renewal callback, read by the loader without making it
   // a dependency (a token refresh must not reload the document).
@@ -251,7 +270,7 @@ export default function PdfDocumentViewer({ url, docKey, fileName, watermark, re
           >
             <ZoomIn className="h-4 w-4" />
           </Button>
-          <span className="min-w-[3rem] text-center tabular-nums text-gray-500">{Math.round(zoom * 100)}%</span>
+          <span dir="ltr" className="min-w-[3rem] text-center tabular-nums text-gray-500">{Math.round(zoom * 100)}%</span>
         </div>
 
         {status === 'ready' && totalPages > 1 && (
@@ -259,7 +278,8 @@ export default function PdfDocumentViewer({ url, docKey, fileName, watermark, re
             <Button type="button" variant="ghost" size="icon" className="h-7 w-7" onClick={() => jump(Math.max(1, currentPage - 1))} aria-label={t('الصفحة السابقة', 'Previous page')}>
               <ChevronUp className="h-4 w-4" />
             </Button>
-            <span className="tabular-nums">
+            {/* dir=ltr: "1 / 3" would be bidi-reordered to "3 / 1" in an RTL page. */}
+            <span dir="ltr" className="tabular-nums">
               {currentPage} / {totalPages}
             </span>
             <Button type="button" variant="ghost" size="icon" className="h-7 w-7" onClick={() => jump(Math.min(totalPages, currentPage + 1), 'bottom')} aria-label={t('الصفحة التالية', 'Next page')}>
@@ -272,34 +292,39 @@ export default function PdfDocumentViewer({ url, docKey, fileName, watermark, re
       </div>
 
       {/* ── Document ── */}
-      <div
-        ref={scrollRef}
-        onScroll={onScroll}
-        className="relative max-h-[75vh] min-h-[60vh] overflow-auto overscroll-contain"
-      >
-        <div ref={canvasBoxRef} className="flex flex-col items-center gap-3 p-3">
-          {status === 'loading' && (
-            <div className="flex flex-col items-center gap-3 py-16 text-sm text-gray-500">
-              <Loader2 className="h-6 w-6 animate-spin" />
-              <span>
-                {progressPct === null
-                  ? t('جارٍ تحميل الملف…', 'Loading the document…')
-                  : t(`جارٍ تحميل الملف… ${progressPct}%`, `Loading the document… ${progressPct}%`)}
-              </span>
-            </div>
-          )}
+      <div className="relative">
+        <div
+          ref={scrollRef}
+          onScroll={onScroll}
+          className="relative max-h-[75vh] min-h-[60vh] overflow-auto overscroll-contain"
+        >
+          <div ref={canvasBoxRef} className="flex flex-col items-center gap-3 p-3">
+            {status === 'loading' && (
+              <div className="flex flex-col items-center gap-3 py-16 text-sm text-gray-500">
+                <Loader2 className="h-6 w-6 animate-spin" />
+                <span>
+                  {progressPct === null
+                    ? t('جارٍ تحميل الملف…', 'Loading the document…')
+                    : t(`جارٍ تحميل الملف… ${progressPct}%`, `Loading the document… ${progressPct}%`)}
+                </span>
+              </div>
+            )}
 
-          {status === 'ready' &&
-            pdf &&
-            Array.from({ length: totalPages }, (_, i) => (
-              <PdfPage key={i + 1} pdf={pdf} pageNumber={i + 1} scale={scale} onError={() => setStatus('error')} />
-            ))}
+            {status === 'ready' &&
+              pdf &&
+              Array.from({ length: totalPages }, (_, i) => (
+                <PdfPage key={i + 1} pdf={pdf} pageNumber={i + 1} scale={scale} onError={() => setStatus('error')} />
+              ))}
+          </div>
         </div>
 
-        {/* Moving, viewer-bound name tag — traceability, not a content lock. */}
+        {/* Moving, viewer-bound name tag — traceability, not a content lock.
+            Absolutely positioned over the scroller so it is ALWAYS on screen;
+            it never scrolls away with the last page. */}
         <div
           aria-hidden
-          className="pointer-events-none sticky left-0 top-0 z-10 inline-block select-none rounded-md bg-black/35 px-2 py-1 text-[11px] font-medium text-white/90"
+          className="pointer-events-none absolute z-20 select-none rounded-md bg-black/35 px-2 py-1 text-[11px] font-medium text-white/90 transition-all duration-[1200ms]"
+          style={MARK_POSITIONS[mark]}
         >
           {watermark}
         </div>
