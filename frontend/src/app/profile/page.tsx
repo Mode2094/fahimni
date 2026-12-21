@@ -11,7 +11,7 @@ import { EmptyState } from '@/components/ui/empty-state';
 import {
   Star, Trophy, Medal, Rocket, Play, BookOpen, GraduationCap, CheckCircle2,
   Lock, Coins, History, Heart, Activity as ActivityIcon, CalendarDays, ArrowLeft,
-  BookMarked, Target, Award, TrendingUp, User, Flame,
+  BookMarked, Target, Award, TrendingUp, User, Flame, ClipboardList, Clock,
 } from 'lucide-react';
 
 const API = process.env.NEXT_PUBLIC_API_URL || '/api/v1';
@@ -53,12 +53,14 @@ const TYPE_META: Record<string, { color: string; bg: string }> = {
 export default function ProfilePage() {
   const { locale } = useLocale();
   const t = (ar: string, en: string) => (locale === 'ar' ? ar : en);
-  const [tab, setTab] = useState<'overview' | 'achievements' | 'activity' | 'points' | 'favorites'>('overview');
+  const [tab, setTab] = useState<'overview' | 'exercises' | 'achievements' | 'activity' | 'points' | 'favorites'>('overview');
   const [data, setData] = useState<any>(null);
   const [achievements, setAchievements] = useState<any[]>([]);
   const [activity, setActivity] = useState<any[]>([]);
   const [points, setPoints] = useState<any[]>([]);
   const [leaderboard, setLeaderboard] = useState<any[]>([]);
+  const [delivered, setDelivered] = useState<any[]>([]);
+  const [notDelivered, setNotDelivered] = useState<any[]>([]);
   const [leaderboardEnabled, setLeaderboardEnabled] = useState(true);
   const [loading, setLoading] = useState(true);
 
@@ -75,13 +77,17 @@ export default function ProfilePage() {
       fetch(`${API}/student/activity`, { headers: headers() }).then(r => r.json()),
       fetch(`${API}/student/points`, { headers: headers() }).then(r => r.json()),
       fetch(`${API}/student/leaderboard`, { headers: headers() }).then(r => r.json()),
-    ]).then(([p, a, act, pt, lb]) => {
+      fetch(`${API}/student/exercises`, { headers: headers() }).then(r => r.json()).catch(() => ({})),
+    ]).then(([p, a, act, pt, lb, ex]) => {
       setData(p.profile);
       setAchievements(a.achievements || []);
       setActivity(act.activity || []);
       setPoints(pt.history || []);
       setLeaderboard(lb.leaderboard || []);
       setLeaderboardEnabled(lb.enabled !== false);
+      // «سلّم» / «لم يسلّم» — real delivery state from the database.
+      setDelivered(ex?.delivered || []);
+      setNotDelivered(ex?.not_delivered || []);
     }).catch(() => {}).finally(() => setLoading(false));
   }, []);
 
@@ -101,6 +107,7 @@ export default function ProfilePage() {
 
   const tabs = [
     { id: 'overview' as const, label: t('النظرة العامة', 'Overview'), icon: Target },
+    { id: 'exercises' as const, label: `${t('تمارين التسليم', 'Exercises')} (${delivered.length})`, icon: ClipboardList },
     { id: 'achievements' as const, label: `${t('الإنجازات', 'Achievements')} (${unlockedCount}/${achievements.length})`, icon: Trophy },
     { id: 'activity' as const, label: t('سجل النشاط', 'Activity'), icon: ActivityIcon },
     { id: 'points' as const, label: t('النقاط', 'Points'), icon: Coins },
@@ -221,6 +228,60 @@ export default function ProfilePage() {
                   </div>
                 );
               })}
+            </div>
+          </CardContent></Card>
+        </div>
+      )}
+
+      {/* ─── Exercises: «سلّم» / «لم يسلّم» ───────── */}
+      {tab === 'exercises' && (
+        <div className="grid lg:grid-cols-2 gap-4">
+          <Card className="border-0 shadow-sm"><CardContent className="p-5">
+            <h3 className="font-semibold mb-1 flex items-center gap-2">
+              <CheckCircle2 className="h-4 w-4 text-teal-600" />{t('سلّم', 'Delivered')}
+              <span className="ms-auto text-xs font-bold text-teal-700 bg-teal-50 rounded-full px-2.5 py-0.5">{delivered.length}</span>
+            </h3>
+            <p className="text-xs text-gray-500 mb-3">{t('التمارين التي سلّمتها فعلاً، مع وقت التسليم.', 'Exercises you actually handed in, with the submission time.')}</p>
+            {delivered.length === 0 && <EmptyState className="border-0 bg-transparent py-6" title={t('لم تسلّم أي تمرين بعد', 'You have not delivered anything yet')} />}
+            <div className="space-y-2">
+              {delivered.map((x: any) => (
+                <div key={x.exam_id} className="flex items-center gap-3 p-3 rounded-xl border">
+                  <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-teal-50 text-teal-600 shrink-0"><CheckCircle2 className="h-4 w-4" /></div>
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm font-medium truncate">{x.title}</p>
+                    <p className="text-[11px] text-gray-400 truncate">
+                      {[x.course_title, x.section_title].filter(Boolean).join(' · ')}
+                      {x.submitted_at ? ` · ${new Date(x.submitted_at).toLocaleString(locale === 'ar' ? 'ar-EG' : 'en-US')}` : ''}
+                    </p>
+                  </div>
+                  <Badge className="border-0 bg-teal-50 text-teal-700 rounded-full shrink-0">{t('تم التسليم', 'Delivered')}</Badge>
+                  <a href="/results"><Button size="sm" variant="outline" className="rounded-full gap-1 shrink-0">{t('عرض التسليم', 'View')}</Button></a>
+                </div>
+              ))}
+            </div>
+          </CardContent></Card>
+
+          <Card className="border-0 shadow-sm"><CardContent className="p-5">
+            <h3 className="font-semibold mb-1 flex items-center gap-2">
+              <Clock className="h-4 w-4 text-amber-500" />{t('لم يسلّم', 'Not delivered')}
+              <span className="ms-auto text-xs font-bold text-amber-700 bg-amber-50 rounded-full px-2.5 py-0.5">{notDelivered.length}</span>
+            </h3>
+            <p className="text-xs text-gray-500 mb-3">{t('تمارين متاحة لك ولم تسلّمها بعد.', 'Exercises available to you that you have not handed in yet.')}</p>
+            {notDelivered.length === 0 && <EmptyState className="border-0 bg-transparent py-6" title={t('لا تمارين متبقية — أحسنت!', 'Nothing pending — well done!')} />}
+            <div className="space-y-2">
+              {notDelivered.map((x: any) => (
+                <div key={x.exam_id} className="flex items-center gap-3 p-3 rounded-xl border">
+                  <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-50 text-amber-600 shrink-0"><Clock className="h-4 w-4" /></div>
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm font-medium truncate">{x.title}</p>
+                    <p className="text-[11px] text-gray-400 truncate">
+                      {[x.course_title, x.section_title].filter(Boolean).join(' · ')}
+                      {x.due_at ? ` · ${t('ينتهي', 'due')} ${new Date(x.due_at).toLocaleDateString(locale === 'ar' ? 'ar-EG' : 'en-US', { day: 'numeric', month: 'short' })}` : ''}
+                    </p>
+                  </div>
+                  <a href={`/exam/${x.exam_id}`}><Button size="sm" className="rounded-full gap-1 shrink-0 text-white" style={{ background: 'linear-gradient(135deg, #0d9488, #14b8a6)' }}>{t('ابدأ التمرين', 'Start')}</Button></a>
+                </div>
+              ))}
             </div>
           </CardContent></Card>
         </div>

@@ -89,6 +89,7 @@ use App\Http\Controllers\Api\TeacherSiteController;
 use App\Http\Controllers\Api\TeacherStaffController;
 use App\Http\Controllers\Api\TeacherStudentAppController;
 use App\Http\Controllers\Api\TeacherStudentFollowUpController;
+use App\Http\Controllers\Api\TeacherSubmissionsReportController;
 use App\Http\Controllers\Api\TeacherVideoSecurityController;
 use App\Http\Controllers\Api\TenantController;
 use App\Http\Controllers\Api\TenantSettingController;
@@ -426,6 +427,8 @@ Route::prefix('v1')->group(function () {
             Route::post('exams/{exam}/attempts/{attempt}/violation', [ExamAttemptController::class, 'violation']);
             Route::post('exams/{exam}/attempts/{attempt}/grade', [ExamAttemptController::class, 'grade'])->middleware('role:teacher,owner,admin,permission:exams.manage');
             Route::get('exam-attempts/{attempt}', [ExamAttemptController::class, 'show']);
+            // كل محاولات الامتحانات في مكان واحد، مع بحث بأسماء الطلاب (المعلم).
+            Route::get('exam-attempts', [ExamAttemptController::class, 'teacherIndex']);
 
             // ─── Activation Cards ────────────────────────
             Route::get('cards', [ActivationCardController::class, 'index']);
@@ -794,6 +797,8 @@ Route::prefix('v1')->group(function () {
 
             // ─── Student ─────────────────────────────────
             Route::get('student/exam-attempts', [StudentAttemptController::class, 'index']);
+            // The student's own exercise results: «سلّم» / «لم يسلّم».
+            Route::get('student/exercises', [StudentProfileController::class, 'exercises']);
             Route::get('student/certificates', [StudentCertificateController::class, 'index']);
             Route::get('student/certificates/{certificate}', [StudentCertificateController::class, 'show']);
 
@@ -858,6 +863,8 @@ Route::prefix('v1')->group(function () {
             Route::middleware('role:teacher,owner,admin,permission:students.manage')->prefix('teacher')->group(function () {
                 // متابعة الطلاب: من يحتاج انتباهاً (نشاط/تقدم/استحقاقات).
                 Route::get('follow-up', [TeacherStudentFollowUpController::class, 'index']);
+                // متابعة التسليمات: من سلّم ومن لم يسلّم لكل تمرين.
+                Route::get('submissions-report', [TeacherSubmissionsReportController::class, 'index']);
                 Route::get('device-policy', [TeacherDeviceController::class, 'policy']);
                 Route::put('device-policy', [TeacherDeviceController::class, 'updatePolicy']);
                 Route::get('leaderboard-policy', [TeacherLeaderboardController::class, 'policy']);

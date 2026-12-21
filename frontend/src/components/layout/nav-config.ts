@@ -5,7 +5,7 @@ import {
   UsersRound, Newspaper, MessagesSquare, BarChart3, Bell, Megaphone, Award,
   BookMarked, Medal, CalendarCheck, UserCircle2, Home, HelpCircle,
   ServerCog, Radio, Smartphone, Activity, Bug, Database, Bot, BellRing, Package,
-  MessageCircleQuestion, Eye, Puzzle, NotebookPen, Library,
+  MessageCircleQuestion, Eye, Puzzle, NotebookPen, Library, ClipboardCheck,
 } from 'lucide-react';
 
 export type Locale = 'ar' | 'en';
@@ -94,6 +94,7 @@ export const TEACHER_NAV: NavGroup[] = [
       { href: '/library', icon: Library, ar: 'المكتبة', en: 'Library' },
       { href: '/students', icon: Users, ar: 'الطلاب', en: 'Students' },
       { href: '/teacher/follow-up', icon: Activity, ar: 'متابعة الطلاب', en: 'Student Follow-up' },
+      { href: '/teacher/submissions-report', icon: ClipboardCheck, ar: 'متابعة التسليمات', en: 'Submissions Report' },
       { href: '/teacher/terms', icon: CalendarDays, ar: 'الفصول الدراسية', en: 'Academic Terms', match: ['/teacher/terms'] },
       { href: '/teacher/cards', icon: Ticket, ar: 'البطاقات', en: 'Cards' },
       { href: '/teacher/bundles', icon: Package, ar: 'الحزم', en: 'Bundles' },

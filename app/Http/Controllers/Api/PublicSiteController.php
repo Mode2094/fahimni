@@ -639,6 +639,14 @@ class PublicSiteController extends Controller
                 ->orderByDesc('created_at')
                 ->get(['id', 'score', 'total_points', 'percentage', 'passed', 'needs_review']);
 
+            // An attempt the student opened but never handed in — the door they
+            // must be able to walk back through, without spending a slot.
+            $unfinishedAttemptId = ExamAttempt::where('exam_id', $exam->id)
+                ->where('user_id', $user->id)
+                ->where('status', 'in_progress')
+                ->latest('created_at')
+                ->value('id');
+
             $used = $attempts->count();
             $attemptsLeft = $exam->max_attempts > 0 ? max(0, $exam->max_attempts - $used) : -1;
             $best = $attempts->max('percentage');
@@ -660,6 +668,8 @@ class PublicSiteController extends Controller
                 'max_attempts' => $exam->max_attempts,
                 'attempts_used' => $used,
                 'attempts_left' => $attemptsLeft,
+                'has_unfinished' => $unfinishedAttemptId !== null,
+                'unfinished_attempt_id' => $unfinishedAttemptId,
                 'best_percentage' => $best !== null ? (float) $best : null,
                 'position' => $position,
                 'last' => $last ? [

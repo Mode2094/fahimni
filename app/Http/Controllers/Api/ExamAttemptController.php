@@ -15,6 +15,7 @@ use App\Models\Question;
 use App\Services\ExamPaper;
 use App\Services\NotificationService;
 use App\Services\StudentGamificationService;
+use App\Support\ArabicSearch;
 use App\Traits\AuthorizesTenantAccess;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -45,7 +46,15 @@ class ExamAttemptController extends Controller
         $isStaff = $user->is_super_admin
             || $this->isTenantStaff($request, (string) $exam->tenant_id);
 
-        $attempts = ExamAttempt::where('exam_id', $examId)
+        $validated = $request->validate([
+            'q' => 'nullable|string|max:120',
+            'status' => 'nullable|in:all,submitted,in_progress,completed',
+            'review' => 'nullable|in:all,needs_review,reviewed,ungraded',
+            'per_page' => 'nullable|integer|min:1|max:100',
+            'page' => 'nullable|integer|min:1',
+        ]);
+
+        $query = ExamAttempt::where('exam_id', $examId)
             ->when(! $isStaff, fn ($q) => $q->where('user_id', $user->id))
             ->with([
                 'student.roles',
@@ -56,13 +65,124 @@ class ExamAttemptController extends Controller
                 // ExamAnswerResource hides the key and question payload from
                 // non-staff, so a student cannot read another's answers.
                 'answers.question.options',
-            ])
-            ->orderByDesc('created_at')
-            ->paginate($this->perPage($request));
+            ]);
+
+        // A partial, diacritic-insensitive Arabic name search — server-side so
+        // it covers the whole set, not only the rows already on screen.
+        if ($isStaff && filled($validated['q'] ?? null)) {
+            $query->whereHas('student', fn ($q) => ArabicSearch::applyTo($q, 'name', $validated['q']));
+        }
+
+        $status = $validated['status'] ?? 'all';
+        if (in_array($status, ['submitted', 'in_progress', 'completed'], true)) {
+            $query->where('status', $status);
+        }
+
+        $review = $validated['review'] ?? 'all';
+        if ($review === 'needs_review') {
+            $query->where('needs_review', true);
+        } elseif ($review === 'reviewed') {
+            $query->where('needs_review', false)->where('status', 'submitted');
+        } elseif ($review === 'ungraded') {
+            $query->whereHas('exam', fn ($q) => $q->ungraded());
+        }
+
+        $attempts = $query->orderByDesc('created_at')->paginate($this->perPage($request));
 
         return response()->json([
             'context' => $this->examContext($exam),
             'attempts' => ExamAttemptResource::collection($attempts->items()),
+            'pagination' => [
+                'current_page' => $attempts->currentPage(),
+                'last_page' => $attempts->lastPage(),
+                'per_page' => $attempts->perPage(),
+                'total' => $attempts->total(),
+            ],
+        ]);
+    }
+
+    /**
+     * Every attempt in the workspace, newest first — the teacher's grading
+     * and results page. Searchable by student name and filterable by course,
+     * exam, status and review state, all server-side and paginated so it keeps
+     * working as the dataset grows.
+     */
+    public function teacherIndex(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'q' => 'nullable|string|max:120',
+            'course_id' => 'nullable|uuid',
+            'exam_id' => 'nullable|uuid',
+            'status' => 'nullable|in:all,submitted,in_progress,completed',
+            'review' => 'nullable|in:all,needs_review,reviewed,ungraded,graded',
+            'per_page' => 'nullable|integer|min:1|max:100',
+            'page' => 'nullable|integer|min:1',
+        ]);
+
+        $tenantId = $request->current_tenant->id;
+
+        // Owners/admins see the whole workspace; an individual team teacher is
+        // scoped to their own courses so the list mirrors their dashboard.
+        $pivot = $request->user()->tenants()
+            ->where('tenant_id', $tenantId)
+            ->first();
+        $scopeToTeacher = ((string) ($pivot?->pivot->role ?? '')) === 'teacher';
+
+        $base = function () use ($request, $tenantId, $validated, $scopeToTeacher) {
+            $query = ExamAttempt::byTenant($tenantId)
+                ->whereHas('exam')
+                ->with(['student.roles', 'exam.course', 'exam.section']);
+
+            if ($scopeToTeacher) {
+                $teacherId = $request->user()->id;
+                $query->whereHas('exam.course', fn ($q) => $q->where('teacher_id', $teacherId));
+            }
+
+            if (filled($validated['course_id'] ?? null)) {
+                $query->whereHas('exam', fn ($q) => $q->where('course_id', $validated['course_id']));
+            }
+
+            if (filled($validated['exam_id'] ?? null)) {
+                $query->where('exam_id', $validated['exam_id']);
+            }
+
+            if (filled($validated['q'] ?? null)) {
+                $query->whereHas('student', fn ($q) => ArabicSearch::applyTo($q, 'name', $validated['q']));
+            }
+
+            $status = $validated['status'] ?? 'all';
+            if (in_array($status, ['submitted', 'in_progress', 'completed'], true)) {
+                $query->where('status', $status);
+            }
+
+            match ($validated['review'] ?? 'all') {
+                'needs_review' => $query->where('needs_review', true),
+                'reviewed' => $query->where('needs_review', false)->where('status', 'submitted'),
+                'ungraded' => $query->whereHas('exam', fn ($q) => $q->ungraded()),
+                'graded' => $query->whereHas('exam', fn ($q) => $q->graded()),
+                default => $query,
+            };
+
+            return $query;
+        };
+
+        $attempts = $base()->orderByDesc('created_at')->paginate($this->perPage($request));
+
+        // Summary counts are computed over the SAME filters, so the numbers
+        // always describe exactly the set the teacher is looking at.
+        $counts = (clone $base())
+            ->selectRaw('count(*) as total')
+            ->selectRaw("sum(case when status = 'submitted' then 1 else 0 end) as submitted")
+            ->selectRaw('sum(case when needs_review = true then 1 else 0 end) as needs_review')
+            ->first();
+
+        return response()->json([
+            'attempts' => ExamAttemptResource::collection($attempts->items()),
+            'summary' => [
+                'total' => (int) ($counts->total ?? 0),
+                'submitted' => (int) ($counts->submitted ?? 0),
+                'needs_review' => (int) ($counts->needs_review ?? 0),
+            ],
             'pagination' => [
                 'current_page' => $attempts->currentPage(),
                 'last_page' => $attempts->lastPage(),
@@ -824,11 +944,24 @@ class ExamAttemptController extends Controller
         ExamAnswer::where('exam_attempt_id', $attempt->id)->delete();
         ExamAnswer::insert($answersData);
 
+        // An ungraded exercise (skill practice, or a worksheet the teacher
+        // created without a pass mark) is never sent to the manual-review
+        // queue: the submission IS the completion. A manual-review HTML
+        // question inside it is stored for the teacher to inspect but never
+        // blocks the student or counts as waiting work.
+        if ($exam->isUngraded()) {
+            $needsReview = false;
+        }
+
         $percentage = $totalPoints > 0 ? round(($earnedPoints / $totalPoints) * 100, 2) : 0;
 
         // Attempts containing essay/file answers are never auto-passed: the
-        // auto-graded score is provisional until the teacher reviews.
-        $passed = ! $needsReview && $percentage >= (float) $exam->pass_mark_percent;
+        // auto-graded score is provisional until the teacher reviews. An
+        // ungraded exercise has no pass/fail at all (its student surfaces hide
+        // it), so it is never marked "passed".
+        $passed = ! $exam->isUngraded()
+            && ! $needsReview
+            && $percentage >= (float) $exam->pass_mark_percent;
 
         $metadata = $attempt->metadata ?? [];
         // Anti-cheat violations: the server-held count (recorded via the
