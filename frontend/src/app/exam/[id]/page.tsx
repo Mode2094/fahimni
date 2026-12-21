@@ -431,7 +431,7 @@ export default function ExamPage({ params }: { params: Promise<{ id: string }> }
             <div className="space-y-3">
               <div className="flex h-24 w-24 items-center justify-center rounded-full bg-teal-100 mx-auto"><CheckCircle className="h-12 w-12 text-teal-600" /></div>
               <h2 className="text-3xl font-bold">{t('تم التسليم', 'Submitted')}</h2>
-              <p className="text-sm text-gray-500">{t('تم استلام تسليمك — هذا التمرين غير مُقيَّم ولا تُحتسب له درجة.', 'Your submission was received — this exercise is ungraded and no score is recorded.')}</p>
+              <p className="text-sm text-gray-500">{t('تم استلام تسليمك بنجاح.', 'Your submission was received successfully.')}</p>
               <div className="flex justify-center gap-3 pt-2">
                 {previewMode ? (
                   <>
