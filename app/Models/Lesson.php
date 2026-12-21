@@ -7,6 +7,7 @@ use App\Traits\HasUuid;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
@@ -45,6 +46,52 @@ class Lesson extends Model
     public function progress(): HasMany
     {
         return $this->hasMany(LessonProgress::class);
+    }
+
+    /**
+     * Groups this lesson is restricted to. Empty = visible to everyone enrolled
+     * in the course.
+     */
+    public function groups(): BelongsToMany
+    {
+        return $this->belongsToMany(CourseGroup::class, 'course_group_lesson', 'lesson_id', 'course_group_id')
+            ->withTimestamps();
+    }
+
+    /**
+     * Exams attached inside this lesson. Many per lesson; the teacher-defined
+     * pivot order is the display order. Same exam engine as a standalone exam —
+     * never a duplicated score.
+     */
+    public function exams(): BelongsToMany
+    {
+        return $this->belongsToMany(Exam::class, 'lesson_exams', 'lesson_id', 'exam_id')
+            ->withPivot(['position', 'sort_order'])
+            ->withTimestamps()
+            ->orderBy('lesson_exams.sort_order');
+    }
+
+    /**
+     * Library documents attached inside this lesson. Many per lesson; the
+     * pivot order is the display order.
+     */
+    public function libraryFiles(): BelongsToMany
+    {
+        return $this->belongsToMany(LibraryFile::class, 'library_file_lesson', 'lesson_id', 'library_file_id')
+            ->withPivot('sort_order')
+            ->withTimestamps();
+    }
+
+    /**
+     * Visible to a student: either unrestricted (no group rows) or the student
+     * is a member of at least one of the restricting groups.
+     */
+    public function scopeVisibleToStudent($query, string $userId)
+    {
+        return $query->where(function ($q) use ($userId) {
+            $q->whereDoesntHave('groups')
+                ->orWhereHas('groups.members', fn ($m) => $m->where('users.id', $userId));
+        });
     }
 
     /**

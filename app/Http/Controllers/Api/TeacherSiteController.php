@@ -117,7 +117,11 @@ class TeacherSiteController extends Controller
             'id' => $tenant?->id,
             'slug' => $tenant?->slug,
             'name' => $setting?->academy_name ?? $tenant?->name ?? 'منصتي',
-            'email' => $tenant?->email,
+            // NOTE: the teacher's LOGIN email is private and is deliberately
+            // NOT published here — it is not part of the public site payload
+            // (this payload is served by /public/{slug} and the mobile
+            // teacher-code validation without authentication). Teachers who
+            // want a public address set an explicit contact email below.
             'phone' => $tenant?->phone,
             'logo_url' => $setting?->logo_url ?? null,
             'primary_color' => $setting?->primary_color ?? '#2563eb',
@@ -130,32 +134,55 @@ class TeacherSiteController extends Controller
                 'sections' => $config['sections'] ?? ['stats', 'about', 'courses', 'card', 'testimonials', 'faq', 'cta'],
                 'badge_text' => $config['badge_text'] ?? 'أكاديمية تعليمية',
                 'hero_slides' => $config['hero_slides'] ?? $defaultSlides,
-                'show_stats' => $config['show_stats'] ?? true,
-                'stats' => $config['stats'] ?? [
-                    ['value' => '+500', 'label' => 'طالب'],
-                    ['value' => '+40', 'label' => 'كورس'],
-                    ['value' => '4.9', 'label' => 'تقييم'],
-                    ['value' => '24/7', 'label' => 'دعم'],
-                ],
+                // No invented marketing numbers: the stats bar is opt-in and
+                // only ever shows figures the teacher entered themselves.
+                'show_stats' => $config['show_stats'] ?? false,
+                'stats' => $config['stats'] ?? [],
                 'show_about' => $config['show_about'] ?? false,
                 'about_title' => $config['about_title'] ?? 'من نحن',
                 'about_text' => $config['about_text'] ?? '',
                 'about_image' => $config['about_image'] ?? null,
                 'show_testimonials' => $config['show_testimonials'] ?? false,
-                'testimonials' => $config['testimonials'] ?? [
-                    ['name' => 'طالب', 'text' => 'تجربة رائعة!'],
-                ],
+                // Never fabricate social proof — only the teacher's own quotes.
+                'testimonials' => $config['testimonials'] ?? [],
                 'show_faq' => $config['show_faq'] ?? false,
-                'faq' => $config['faq'] ?? [
-                    ['q' => 'كيف أبدأ؟', 'a' => 'سجل حساباً وابدأ فوراً'],
-                ],
+                'faq' => $config['faq'] ?? [],
                 'cta_title' => $config['cta_title'] ?? 'جاهز تبدأ رحلتك التعليمية؟',
                 'cta_text' => $config['cta_text'] ?? 'سجل الآن وابدأ التعلم',
                 'contact_whatsapp' => $config['contact_whatsapp'] ?? null,
                 'contact_phone' => $config['contact_phone'] ?? $tenant?->phone,
-                'contact_email' => $config['contact_email'] ?? $tenant?->email,
+                // Public contact email is OPT-IN: it is published only when the
+                // teacher explicitly set one. It never falls back to the login
+                // email, and a value that merely repeats the login email is
+                // suppressed too (legacy data had it copied there).
+                'contact_email' => self::publicContactEmail($config, $tenant),
             ],
         ];
+    }
+
+    /**
+     * Teacher-entered public contact email, published only when it is a valid
+     * address. Returns null when unset — the login email is never substituted.
+     *
+     * Legacy rows had the login email copied into `contact_email`; such a value
+     * is suppressed here (and blanked by a data migration) so the private
+     * address can never leak through the public payload.
+     */
+    private static function publicContactEmail(array $config, ?Tenant $tenant = null): ?string
+    {
+        $email = trim((string) ($config['contact_email'] ?? ''));
+
+        if (! filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            return null;
+        }
+
+        $loginEmail = trim((string) ($tenant?->email ?? ''));
+
+        if ($loginEmail !== '' && strcasecmp($email, $loginEmail) === 0) {
+            return null;
+        }
+
+        return $email;
     }
 
     private function isSafeHttpUrl(string $url): bool
