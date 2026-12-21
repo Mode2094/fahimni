@@ -1,6 +1,6 @@
 'use client';
 
-import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { useAuth } from '@/store';
 import { useLocale } from '@/store/locale';
@@ -33,7 +33,12 @@ function StudentsPageInner() {
   const [loading, setLoading] = useState(true);
   const [seats, setSeats] = useState<any>(null);
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [courseFilter, setCourseFilter] = useState('');
+  const [page, setPage] = useState(1);
+  const [pagination, setPagination] = useState<any>({ current_page: 1, last_page: 1, per_page: 25, total: 0 });
+  const [stats, setStats] = useState<any>(null);
+  const [courseOptions, setCourseOptions] = useState<{ id: string; title: string }[]>([]);
   const [profile, setProfile] = useState<any>(null);
   const [profileLoading, setProfileLoading] = useState(false);
   const [videoReport, setVideoReport] = useState<any>(null);
@@ -47,9 +52,27 @@ function StudentsPageInner() {
     return { 'Content-Type': 'application/json', 'X-Tenant-Id': tid || '', Accept: 'application/json' };
   };
 
-  const load = () => {
-    fetch(`${API}/teacher/students`, { headers: headers() })
-      .then(r => r.json()).then(d => setStudents(d.students || [])).catch(() => {})
+  // Search, course and page are all resolved server-side so the list keeps
+  // working however many students a teacher has; typing is debounced so we do
+  // not fire a request per keystroke.
+  const load = (opts: { q?: string; course?: string; page?: number } = {}) => {
+    const params = new URLSearchParams();
+    const q = opts.q ?? debouncedSearch;
+    const course = opts.course ?? courseFilter;
+    if (q) params.set('q', q);
+    if (course) params.set('course_id', course);
+    params.set('page', String(opts.page ?? page));
+    params.set('per_page', '25');
+
+    setLoading(true);
+    fetch(`${API}/teacher/students?${params.toString()}`, { headers: headers() })
+      .then(r => r.json())
+      .then(d => {
+        setStudents(d.students || []);
+        if (d.pagination) setPagination(d.pagination);
+        if (d.stats) setStats(d.stats);
+      })
+      .catch(() => {})
       .finally(() => setLoading(false));
   };
   const loadSeats = () => {
@@ -58,8 +81,27 @@ function StudentsPageInner() {
     fetch(`${API}/teacher/plan`, { headers: headers() })
       .then(r => r.json()).then(d => setSeats(d.usage?.students || null)).catch(() => {});
   };
-  useEffect(() => { if (check()) load(); }, [check()]);
+  // Course dropdown options come from the course list, not from the current
+  // page of students — otherwise filtering by a course would be impossible
+  // once that course's students are on a later page.
+  const loadCourses = () => {
+    fetch(`${API}/courses`, { headers: headers() })
+      .then(r => r.json())
+      .then(d => {
+        const list = Array.isArray(d?.courses) ? d.courses : Array.isArray(d) ? d : [];
+        setCourseOptions(list.map((c: any) => ({ id: c.id, title: c.title })).filter((c: any) => c.id && c.title));
+      })
+      .catch(() => {});
+  };
   useEffect(() => { if (check()) loadSeats(); }, [check()]);
+  useEffect(() => { if (check()) loadCourses(); }, [check()]);
+  // Debounce: only query the server once the teacher pauses typing.
+  useEffect(() => {
+    const id = setTimeout(() => { setDebouncedSearch(search); setPage(1); }, 400);
+    return () => clearTimeout(id);
+  }, [search]);
+  // One loader owns every server-side filter, so they compose predictably.
+  useEffect(() => { if (check()) load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [check(), debouncedSearch, courseFilter, page]);
 
   const openProfile = async (s: any) => {
     setProfileLoading(true);
@@ -80,12 +122,13 @@ function StudentsPageInner() {
   const deepLinked = useRef(false);
   useEffect(() => {
     const target = searchParams.get('student');
-    if (!target || deepLinked.current || students.length === 0) return;
+    if (!target || deepLinked.current) return;
     deepLinked.current = true;
-    const found = students.find((x) => x.id === target);
-    if (found) void openProfile(found);
+    // The student may sit on a different page than the one currently loaded,
+    // so open the profile straight by id.
+    void openProfile({ id: target });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [students, searchParams]);
+  }, [searchParams]);
 
   const saveLimit = async () => {
     if (!limitTarget) return;
@@ -186,29 +229,13 @@ function StudentsPageInner() {
 
   const openLimit = (s: any) => { setLimitTarget(s); setLimitVal(String(s.max_devices)); };
 
-  // When a teacher runs many courses, students from all of them arrive in one
-  // list; this filter narrows the list to a single course.
-  const courseOptions = useMemo(() => {
-    const map = new Map<string, string>();
-    students.forEach((s) => (s.courses || []).forEach((c: any) => { if (c?.id && c?.title) map.set(c.id, c.title); }));
-    return Array.from(map, ([id, title]) => ({ id, title })).sort((a, b) => a.title.localeCompare(b.title, 'ar'));
-  }, [students]);
-
   const hasFilter = !!(search || courseFilter);
-  const filtered = students.filter((s) => {
-    if (courseFilter && !(s.courses || []).some((c: any) => c.id === courseFilter)) return false;
-    return !search || s.name?.toLowerCase().includes(search.toLowerCase()) || s.email?.toLowerCase().includes(search.toLowerCase());
-  });
-  const totalDevices = students.reduce((a, s) => a + s.devices_count, 0);
-  const atLimit = students.filter((s) => s.devices_count >= s.max_devices).length;
-  const passedTotal = students.reduce((a, s) => a + s.passed_count, 0);
-  const totalPoints = students.reduce((a, s) => a + (s.points || 0), 0);
 
   const statCards = [
-    { label: t('الطلاب', 'Students'), value: students.length, icon: Users, color: '#0d9488' },
-    { label: t('إجمالي النقاط', 'Total points'), value: totalPoints, icon: Coins, color: '#d97706' },
-    { label: t('إنجازات مفتوحة', 'Achievements'), value: students.reduce((a, s) => a + (s.achievements_count || 0), 0), icon: Trophy, color: '#7c3aed' },
-    { label: t('اختبارات ناجحة', 'Exams passed'), value: passedTotal, icon: Award, color: '#059669' },
+    { label: t('الطلاب', 'Students'), value: stats?.students ?? pagination.total, icon: Users, color: '#0d9488' },
+    { label: t('إجمالي النقاط', 'Total points'), value: stats?.points ?? 0, icon: Coins, color: '#d97706' },
+    { label: t('إنجازات مفتوحة', 'Achievements'), value: stats?.achievements ?? 0, icon: Trophy, color: '#7c3aed' },
+    { label: t('اختبارات ناجحة', 'Exams passed'), value: stats?.exams_passed ?? 0, icon: Award, color: '#059669' },
   ];
 
   return (
@@ -296,7 +323,7 @@ function StudentsPageInner() {
       </div>
 
       {loading ? <TableSkeleton rows={6} cols={4} /> :
-        filtered.length === 0 ? (
+        students.length === 0 ? (
           <EmptyState
             icon={hasFilter ? UserX : Users}
             title={hasFilter ? t('لا نتائج مطابقة', 'No matching students') : t('لا يوجد طلاب بعد', 'No students yet')}
@@ -311,7 +338,7 @@ function StudentsPageInner() {
           />
         ) : (
           <div className="grid gap-4">
-            {filtered.map((s) => (
+            {students.map((s) => (
               <Card key={s.id} className="border-0 shadow-sm overflow-hidden transition-all hover:shadow-md hover:border-teal-100">
                 <CardContent className="p-5">
                   <div className="flex flex-wrap items-center gap-4">
@@ -353,6 +380,36 @@ function StudentsPageInner() {
             ))}
           </div>
         )}
+
+      {/* Server-side pagination: the page and its counts describe the whole
+          roster, not only the rows already on screen. */}
+      {!loading && pagination.last_page > 1 && (
+        <div className="flex items-center justify-center gap-3 pt-2">
+          <Button
+            variant="outline"
+            size="sm"
+            className="rounded-full"
+            disabled={pagination.current_page <= 1}
+            onClick={() => setPage((p) => Math.max(1, p - 1))}
+          >
+            {t('السابق', 'Previous')}
+          </Button>
+          <span className="text-sm text-muted-foreground">
+            {t(`صفحة ${pagination.current_page} من ${pagination.last_page}`, `Page ${pagination.current_page} of ${pagination.last_page}`)}
+            {' · '}
+            {t(`${pagination.total} طالب`, `${pagination.total} students`)}
+          </span>
+          <Button
+            variant="outline"
+            size="sm"
+            className="rounded-full"
+            disabled={pagination.current_page >= pagination.last_page}
+            onClick={() => setPage((p) => Math.min(pagination.last_page, p + 1))}
+          >
+            {t('التالي', 'Next')}
+          </Button>
+        </div>
+      )}
 
       {/* ─── Limit dialog ───────────────────────── */}
       <Dialog open={!!limitTarget} onOpenChange={(v) => { if (!v) setLimitTarget(null); }}>

@@ -53,6 +53,28 @@ class Exam extends Model
         return $this->isPractice() || ! $this->hasPassMark();
     }
 
+    /**
+     * A graded assessment that genuinely needs a teacher's manual review: a
+     * real pass mark exists and it is not a skill practice. The negation of
+     * {@see isUngraded()}, expressed in SQL for queue/counter queries.
+     */
+    public function scopeGraded($query)
+    {
+        return $query->where('assessment_mode', '!=', self::MODE_PRACTICE)
+            ->whereNotNull('pass_mark_percent')
+            ->where('pass_mark_percent', '>', 0);
+    }
+
+    /** Only exercises that carry no grade at all (practice or no pass mark). */
+    public function scopeUngraded($query)
+    {
+        return $query->where(function ($q) {
+            $q->where('assessment_mode', self::MODE_PRACTICE)
+                ->orWhereNull('pass_mark_percent')
+                ->orWhere('pass_mark_percent', '<=', 0);
+        });
+    }
+
     protected $fillable = [
         'tenant_id', 'course_id', 'section_id', 'title', 'description',
         'duration_minutes', 'pass_mark_percent', 'max_attempts',

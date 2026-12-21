@@ -104,11 +104,11 @@ function ExerciseCard({ exercise, preview = false }: { exercise: any; preview?: 
   const t = (ar: string, en: string) => (locale === 'ar' ? ar : en);
   if (!exercise) return null;
   const left = exercise.attempts_left;
-  const exhausted = left === 0 && !preview;
-  const done = !preview && exercise.attempts_used > 0;
   // Ungraded: a practice, or a worksheet created without a pass mark. Never
-  // surface a pass mark or a pass/fail indicator for it.
+  // surface a pass mark, a pass/fail indicator or an "out of attempts" state.
   const ungraded = isUngradedExam(exercise);
+  const exhausted = left === 0 && !preview && !ungraded;
+  const done = !preview && exercise.attempts_used > 0;
 
   return (
     <div className="rounded-2xl border border-violet-100 bg-violet-50/40 p-5 space-y-3">
@@ -146,7 +146,12 @@ function ExerciseCard({ exercise, preview = false }: { exercise: any; preview?: 
       <Link href={buildExamUrl(exercise.exam_id, { preview })}>
         <Button className="rounded-full gap-2" style={{ background: '#7c3aed' }} disabled={exhausted}>
           <ClipboardList className="h-4 w-4" />
-          {preview ? t('معاينة التمرين كطالب', 'Preview exercise as student') : exhausted ? t('انتهت المحاولات', 'No attempts left') : done ? t('إعادة التمرين', 'Retake exercise') : t('ابدأ التمرين', 'Start exercise')}
+          {preview
+            ? t('معاينة التمرين كطالب', 'Preview exercise as student')
+            : exhausted ? t('انتهت المحاولات', 'No attempts left')
+            : done ? (ungraded ? t('تم التسليم', 'Delivered') : t('إعادة التمرين', 'Retake exercise'))
+            : exercise.has_unfinished ? t('متابعة التمرين', 'Resume exercise')
+            : t('ابدأ التمرين', 'Start exercise')}
         </Button>
       </Link>
       {exercise.description && <p className="text-sm text-gray-600 whitespace-pre-wrap">{exercise.description}</p>}
@@ -634,7 +639,7 @@ export default function LearnPage({ params }: { params: Promise<{ id: string }> 
                               {plural.questions(ex.questions_count ?? 0, locale)}
                               {ex.duration_minutes ? ` · ${formatDuration(ex.duration_minutes, locale)}` : ''}
                               {showsPassMark(ex) && ex.pass_mark_percent ? ` · ${locale === 'ar' ? 'نجاح' : 'pass'} ${ex.pass_mark_percent}%` : ''}
-                              {!showsPassMark(ex) ? ` · ${locale === 'ar' ? 'غير مُقيَّم' : 'ungraded'}` : ''}
+                              {!showsPassMark(ex) ? ` · ${done ? (locale === 'ar' ? 'تم التسليم' : 'Delivered') : (locale === 'ar' ? 'تمرين' : 'Exercise')}` : ''}
                               {!preview && ex.attempts_count > 0 ? ` · ${locale === 'ar' ? 'محاولاتك' : 'attempts'}: ${ex.attempts_count}` : ''}
                             </p>
                           </div>

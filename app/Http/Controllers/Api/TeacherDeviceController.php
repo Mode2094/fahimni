@@ -16,6 +16,7 @@ use App\Models\User;
 use App\Models\UserDevice;
 use App\Services\StudentGamificationService;
 use App\Services\StudentSeatService;
+use App\Support\ArabicSearch;
 use App\Support\AuditLogger;
 use App\Support\DevicePolicy;
 use Illuminate\Http\JsonResponse;
@@ -88,16 +89,34 @@ class TeacherDeviceController extends Controller
 
         $tenantId = $this->tenantId($request);
 
-        $userIds = Enrollment::where('tenant_id', $tenantId)
-            ->pluck('user_id')
-            ->unique()
-            ->values();
+        $validated = $request->validate([
+            'q' => 'nullable|string|max:120',
+            'course_id' => 'nullable|uuid',
+            'per_page' => 'nullable|integer|min:1|max:100',
+            'page' => 'nullable|integer|min:1',
+        ]);
 
-        $students = User::whereIn('id', $userIds)
+        // The full tenant roster is the base; search and course filters are
+        // applied in SQL so they keep working however large the roster grows.
+        $base = User::whereIn('id', Enrollment::where('tenant_id', $tenantId)->pluck('user_id'));
+
+        if (filled($validated['q'] ?? null)) {
+            ArabicSearch::applyTo($base, 'name', $validated['q']);
+        }
+
+        if (filled($validated['course_id'] ?? null)) {
+            $base->whereIn('id', Enrollment::where('tenant_id', $tenantId)
+                ->where('course_id', $validated['course_id'])
+                ->pluck('user_id'));
+        }
+
+        $students = (clone $base)
             ->orderBy('name')
-            ->get();
+            ->paginate(min(max((int) ($validated['per_page'] ?? 25), 1), 100));
 
-        $limits = StudentDeviceLimit::where('tenant_id', $tenantId)->get()->keyBy('student_id');
+        $userIds = collect($students->items())->pluck('id')->values();
+
+        $limits = StudentDeviceLimit::where('tenant_id', $tenantId)->whereIn('student_id', $userIds)->get()->keyBy('student_id');
         $deviceCounts = UserDevice::where('tenant_id', $tenantId)
             ->whereIn('user_id', $userIds)
             ->selectRaw('user_id, count(*) as total')
@@ -118,8 +137,11 @@ class TeacherDeviceController extends Controller
             ->get()
             ->groupBy('user_id');
 
+        // Ungraded exercises carry no grade at all, so they must never distort
+        // a student's average or pass count — only real graded attempts count.
         $attemptStats = ExamAttempt::where('tenant_id', $tenantId)
             ->whereIn('user_id', $userIds)
+            ->whereHas('exam', fn ($q) => $q->graded())
             ->selectRaw('user_id, count(*) as attempts, avg(percentage) as avg_percentage, sum(case when passed then 1 else 0 end) as passed')
             ->groupBy('user_id')
             ->get()
@@ -127,20 +149,34 @@ class TeacherDeviceController extends Controller
 
         $defaultMax = DevicePolicy::maxDevices($tenantId);
 
-        $gamification = app(StudentGamificationService::class);
-
         $points = StudentPoint::where('tenant_id', $tenantId)
+            ->whereIn('user_id', $userIds)
             ->selectRaw('user_id, SUM(points) as total')
             ->groupBy('user_id')
             ->pluck('total', 'user_id');
 
         $achievementCounts = StudentAchievement::where('tenant_id', $tenantId)
+            ->whereIn('user_id', $userIds)
             ->selectRaw('user_id, count(*) as total')
             ->groupBy('user_id')
             ->pluck('total', 'user_id');
 
+        // Tenant-wide totals for the header cards — the whole roster, so a
+        // search or a page change never distorts them. Only real graded
+        // attempts count towards «اختبارات ناجحة»; ungraded exercises never do.
+        $stats = [
+            'students' => Enrollment::where('tenant_id', $tenantId)->distinct()->count('user_id'),
+            'points' => (int) StudentPoint::where('tenant_id', $tenantId)->sum('points'),
+            'achievements' => StudentAchievement::where('tenant_id', $tenantId)->count(),
+            'exams_passed' => (int) ExamAttempt::where('tenant_id', $tenantId)
+                ->whereHas('exam', fn ($q) => $q->graded())
+                ->where('passed', true)
+                ->count(),
+        ];
+
         return response()->json([
-            'students' => $students->map(fn (User $s) => [
+            'stats' => $stats,
+            'students' => collect($students->items())->map(fn (User $s) => [
                 'id' => $s->id,
                 'name' => $s->name,
                 'email' => $s->email,
@@ -162,6 +198,12 @@ class TeacherDeviceController extends Controller
                 'max_devices' => $limits->has($s->id) ? $limits[$s->id]->max_devices : $defaultMax,
                 'override' => $limits->has($s->id),
             ]),
+            'pagination' => [
+                'current_page' => $students->currentPage(),
+                'last_page' => $students->lastPage(),
+                'per_page' => $students->perPage(),
+                'total' => $students->total(),
+            ],
         ]);
     }
 

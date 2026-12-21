@@ -2,6 +2,7 @@
 
 namespace App\Http\Resources;
 
+use App\Models\Exam;
 use App\Support\SkillPerformance;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
@@ -10,6 +11,14 @@ class ExamAttemptResource extends JsonResource
 {
     public function toArray(Request $request): array
     {
+        // An ungraded exercise (skill practice, or a worksheet with no pass
+        // mark) carries no score, percentage or pass/fail on any surface. When
+        // the exam is loaded its own pass mark is the authority; otherwise the
+        // frozen `assessment_mode` snapshot decides (practice = ungraded).
+        $ungraded = $this->relationLoaded('exam') && $this->exam
+            ? $this->exam->isUngraded()
+            : $this->assessment_mode === Exam::MODE_PRACTICE;
+
         return [
             'id' => $this->id,
             'exam_id' => $this->exam_id,
@@ -17,20 +26,23 @@ class ExamAttemptResource extends JsonResource
             'academic_term_id' => $this->academic_term_id,
             'attempt_number' => $this->attempt_number,
             'status' => $this->status,
-            'score' => $this->score,
-            'total_points' => $this->total_points,
-            'percentage' => $this->percentage,
-            'passed' => $this->passed,
-            'needs_review' => (bool) $this->needs_review,
+            'is_ungraded' => $ungraded,
+            'assessment_mode' => $this->assessment_mode,
+            'score' => $ungraded ? null : $this->score,
+            'total_points' => $ungraded ? null : $this->total_points,
+            'percentage' => $ungraded ? null : $this->percentage,
+            'passed' => $ungraded ? null : $this->passed,
+            'needs_review' => $ungraded ? false : (bool) $this->needs_review,
             'reviewed_at' => $this->reviewed_at,
             'started_at' => $this->started_at,
             'submitted_at' => $this->submitted_at,
             'time_spent_seconds' => $this->time_spent_seconds,
             // How many answers are waiting for the teacher's manual score —
-            // derived from real rows (an answer with no boolean verdict).
+            // derived from real rows (an answer with no boolean verdict). An
+            // ungraded exercise never waits for anyone: it is already complete.
             'manual_review_count' => $this->whenLoaded(
                 'answers',
-                fn () => $this->answers->whereNull('is_correct')->count()
+                fn () => $ungraded ? 0 : $this->answers->whereNull('is_correct')->count()
             ),
             // Per-skill accuracy/level computed from the actual graded answers
             // against the skills the teacher attached to the questions.

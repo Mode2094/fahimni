@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Course;
 use App\Models\User;
+use App\Services\ExerciseDeliveryService;
 use App\Services\StudentGamificationService;
 use App\Support\LeaderboardPolicy;
 use Illuminate\Http\JsonResponse;
@@ -93,6 +94,23 @@ class StudentProfileController extends Controller
                 'favorites' => $favorites,
             ],
         ]);
+    }
+
+    /**
+     * The student's own exercise results area: «سلّم» (delivered, with the real
+     * submission moment) and «لم يسلّم» (currently available exercises not yet
+     * handed in). Only genuinely accessible exercises are ever listed — an
+     * unpublished or restricted one never appears as missing.
+     */
+    public function exercises(Request $request, ExerciseDeliveryService $delivery): JsonResponse
+    {
+        $tenantId = $this->tenantId($request);
+
+        if (! $tenantId) {
+            return response()->json(['message' => 'No active tenant found.'], 400);
+        }
+
+        return response()->json($delivery->forStudent($request->user(), $tenantId));
     }
 
     public function leaderboard(Request $request): JsonResponse

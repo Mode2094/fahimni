@@ -22,12 +22,14 @@ const ATTEMPT = {
   attempt_number: 2,
   status: 'submitted',
   needs_review: true,
+  is_ungraded: false,
   percentage: 40,
   passed: false,
   time_spent_seconds: 125, // 2:05
   submitted_at: '2026-11-20T10:00:00Z',
   manual_review_count: 1,
   student: { id: 'u1', name: 'سارة أحمد' },
+  exam: { id: 'e1', title: 'اختبار الوحدة', course: { id: 'c1', title: 'فيزياء' } },
   course: { id: 'c1', title: 'فيزياء' },
   section: { id: 's1', title: 'الوحدة الأولى' },
   skills: [
@@ -45,6 +47,12 @@ const ATTEMPT = {
   ],
 };
 
+const listResponse = (attempt: any) => ok({
+  attempts: [attempt],
+  summary: { total: 1, submitted: 1, needs_review: attempt.needs_review ? 1 : 0 },
+  pagination: { current_page: 1, last_page: 1, per_page: 20, total: 1 },
+});
+
 beforeEach(() => {
   localStorage.clear();
   localStorage.setItem('tenant_id', 't1');
@@ -52,13 +60,10 @@ beforeEach(() => {
 });
 
 describe('Teacher exams review page', () => {
-  it('lists every attempt of the exam (not only the pending ones) with the real duration', async () => {
+  it('lists every attempt with the real duration and exam context', async () => {
     vi.stubGlobal('fetch', routeFetch({
-      '/exams/e1/attempts': () => ok({
-        context: { course: { title: 'فيزياء' }, lesson: { title: 'درس الكثافة' } },
-        attempts: [ATTEMPT],
-      }),
-      '/exams': () => ok({ exams: [{ id: 'e1', title: 'اختبار الوحدة' }] }),
+      'teacher/exam-attempts': () => listResponse(ATTEMPT),
+      '/exams': () => ok({ exams: [{ id: 'e1', title: 'اختبار الوحدة', course_id: 'c1' }] }),
     }));
 
     render(<TeacherExamsPage />);
@@ -68,14 +73,14 @@ describe('Teacher exams review page', () => {
     expect(screen.getByText(/#2/)).toBeInTheDocument();
     // The actual duration (125s) is shown as 2:05, not the remaining time.
     expect(screen.getByText(/المدة الفعلية: 2:05/)).toBeInTheDocument();
-    expect(screen.getByText('فيزياء · درس الكثافة')).toBeInTheDocument();
-    expect(screen.getByText('بانتظار التصحيح')).toBeInTheDocument();
+    expect(screen.getAllByText('اختبار الوحدة').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('بانتظار التصحيح').length).toBeGreaterThan(0);
   });
 
   it('opens a review that renders the student answer and the skill performance', async () => {
     vi.stubGlobal('fetch', routeFetch({
-      '/exams/e1/attempts': () => ok({ attempts: [ATTEMPT] }),
-      '/exams': () => ok({ exams: [{ id: 'e1', title: 'اختبار الوحدة' }] }),
+      'teacher/exam-attempts': () => listResponse(ATTEMPT),
+      '/exams': () => ok({ exams: [{ id: 'e1', title: 'اختبار الوحدة', course_id: 'c1' }] }),
       '/exam-attempts/a1': () => ok({
         attempt: ATTEMPT,
         context: { course: { title: 'فيزياء' }, lesson: { title: 'درس الكثافة' } },
@@ -95,19 +100,41 @@ describe('Teacher exams review page', () => {
     expect(screen.getAllByText(/40%/).length).toBeGreaterThan(0);
   });
 
-  it('labels completed manual grading separately from automatic grading and shows result context', async () => {
+  it('labels automatically graded attempts', async () => {
     const autoAttempt = { ...ATTEMPT, needs_review: false, reviewed_at: null };
     vi.stubGlobal('fetch', routeFetch({
-      '/exams/e1/attempts': () => ok({
-        context: { course: { title: 'فيزياء' }, lesson: { title: 'درس الكثافة' } },
-        attempts: [autoAttempt],
-      }),
-      '/exams': () => ok({ exams: [{ id: 'e1', title: 'تمرين الكثافة' }] }),
+      'teacher/exam-attempts': () => listResponse(autoAttempt),
+      '/exams': () => ok({ exams: [{ id: 'e1', title: 'اختبار الوحدة', course_id: 'c1' }] }),
     }));
 
     render(<TeacherExamsPage />);
 
-    expect(await screen.findByText('فيزياء · درس الكثافة')).toBeInTheDocument();
+    expect((await screen.findAllByText('اختبار الوحدة')).length).toBeGreaterThan(0);
     expect(screen.getByText('تصحيح تلقائي')).toBeInTheDocument();
+    // A graded attempt shows its percentage.
+    expect(screen.getByText(/40%/)).toBeInTheDocument();
+  });
+
+  it('shows a neutral «تم التسليم» and no score for an ungraded exercise', async () => {
+    const ungradedAttempt = {
+      ...ATTEMPT,
+      is_ungraded: true,
+      needs_review: false,
+      percentage: null,
+      passed: null,
+      exam: { id: 'e1', title: 'ورقة عمل', course: { id: 'c1', title: 'فيزياء' } },
+    };
+    vi.stubGlobal('fetch', routeFetch({
+      'teacher/exam-attempts': () => ok({ attempts: [ungradedAttempt], summary: { total: 1, submitted: 1, needs_review: 0 }, pagination: { current_page: 1, last_page: 1, per_page: 20, total: 1 } }),
+      '/exams': () => ok({ exams: [{ id: 'e1', title: 'ورقة عمل', course_id: 'c1' }] }),
+    }));
+
+    render(<TeacherExamsPage />);
+
+    expect(await screen.findByText('سارة أحمد')).toBeInTheDocument();
+    expect(screen.getAllByText('تم التسليم').length).toBeGreaterThan(0);
+    // The ungraded row offers a read-only «عرض التسليم», never a score.
+    expect(screen.getByRole('button', { name: 'عرض التسليم' })).toBeInTheDocument();
+    expect(screen.queryByText(/%/)).not.toBeInTheDocument();
   });
 });

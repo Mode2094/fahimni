@@ -91,13 +91,18 @@ class DashboardController extends Controller
         $activeBookings = (clone $bookings)
             ->whereIn('status', [Booking::STATUS_PENDING, Booking::STATUS_CONFIRMED])
             ->where('ends_at', '>', now());
+        // Ungraded work is never waiting: an exercise with no pass mark (or a
+        // 0-point assignment) is complete the moment it is submitted, so it is
+        // excluded from the teacher's "waiting" counters. Only a real graded
+        // assessment the teacher still has to review is counted.
         $pendingAssignmentSubmissions = AssignmentSubmission::byTenant($tenantId)
             ->whereIn('status', ['submitted', 'late'])
-            ->whereHas('assignment')
+            ->whereHas('assignment', fn ($q) => $q->where('points', '>', 0))
             ->count();
         $pendingExamReviews = ExamAttempt::byTenant($tenantId)
             ->where('status', 'submitted')
             ->where('needs_review', true)
+            ->whereHas('exam', fn ($q) => $q->graded())
             ->count();
 
         return response()->json([

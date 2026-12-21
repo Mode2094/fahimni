@@ -275,7 +275,9 @@ class InteractiveHtmlQuestionTest extends TenantTestCase
             $examQuestions[$i] = [$q, 10];
         }
 
-        $exam = $this->examWith($tenant, $course, $section, $examQuestions, 0);
+        // A real graded exam (a genuine pass mark): the manual question must
+        // still flag the attempt for the teacher's review.
+        $exam = $this->examWith($tenant, $course, $section, $examQuestions);
 
         $headers = $this->authHeaders($student, $tenant);
         $start = $this->withHeaders($headers)->postJson("/api/v1/exams/{$exam->id}/attempt");
