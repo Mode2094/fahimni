@@ -136,7 +136,7 @@ export default function ResultsPage() {
                           <Badge className="bg-teal-50 text-teal-700 border-0 rounded-full">{t('تمرين مهارة', 'Skill practice')}</Badge>
                         )}
                         {!isPractice && isUngraded && (
-                          <Badge className="bg-teal-50 text-teal-700 border-0 rounded-full">{t('غير مُقيَّم', 'Ungraded')}</Badge>
+                          <Badge className="bg-teal-50 text-teal-700 border-0 rounded-full">{t('تمرين', 'Exercise')}</Badge>
                         )}
                         <Badge className={`border-0 rounded-full ${view.bg} ${view.color}`}>
                           <view.icon className="h-3 w-3 me-1" />{view.label}
@@ -154,7 +154,7 @@ export default function ResultsPage() {
                           {isPractice
                             ? t('لا يُحتسب هذا التمرين في معدلك ولا في ترتيب الطلاب.', 'This practice does not affect your average or the leaderboard.')
                             : isUngraded
-                              ? t('تم استلام تسليمك — هذا التمرين غير مُقيَّم.', 'Your submission was received — this exercise is ungraded.')
+                              ? t('تم استلام تسليمك بنجاح.', 'Your submission was received successfully.')
                               : pendingReview
                                 ? t('تم استلام تسليمك.', 'Your submission was received.')
                                 : t('لم تُسجَّل نتيجة بعد — أكمل الاختبار لعرض النتيجة.', 'No result yet — finish the exam to see it.')}

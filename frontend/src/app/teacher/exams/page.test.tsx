@@ -62,7 +62,7 @@ beforeEach(() => {
 describe('Teacher exams review page', () => {
   it('lists every attempt with the real duration and exam context', async () => {
     vi.stubGlobal('fetch', routeFetch({
-      'teacher/exam-attempts': () => listResponse(ATTEMPT),
+      '/exam-attempts?': () => listResponse(ATTEMPT),
       '/exams': () => ok({ exams: [{ id: 'e1', title: 'اختبار الوحدة', course_id: 'c1' }] }),
     }));
 
@@ -79,7 +79,7 @@ describe('Teacher exams review page', () => {
 
   it('opens a review that renders the student answer and the skill performance', async () => {
     vi.stubGlobal('fetch', routeFetch({
-      'teacher/exam-attempts': () => listResponse(ATTEMPT),
+      '/exam-attempts?': () => listResponse(ATTEMPT),
       '/exams': () => ok({ exams: [{ id: 'e1', title: 'اختبار الوحدة', course_id: 'c1' }] }),
       '/exam-attempts/a1': () => ok({
         attempt: ATTEMPT,
@@ -103,7 +103,7 @@ describe('Teacher exams review page', () => {
   it('labels automatically graded attempts', async () => {
     const autoAttempt = { ...ATTEMPT, needs_review: false, reviewed_at: null };
     vi.stubGlobal('fetch', routeFetch({
-      'teacher/exam-attempts': () => listResponse(autoAttempt),
+      '/exam-attempts?': () => listResponse(autoAttempt),
       '/exams': () => ok({ exams: [{ id: 'e1', title: 'اختبار الوحدة', course_id: 'c1' }] }),
     }));
 
@@ -125,7 +125,7 @@ describe('Teacher exams review page', () => {
       exam: { id: 'e1', title: 'ورقة عمل', course: { id: 'c1', title: 'فيزياء' } },
     };
     vi.stubGlobal('fetch', routeFetch({
-      'teacher/exam-attempts': () => ok({ attempts: [ungradedAttempt], summary: { total: 1, submitted: 1, needs_review: 0 }, pagination: { current_page: 1, last_page: 1, per_page: 20, total: 1 } }),
+      '/exam-attempts?': () => ok({ attempts: [ungradedAttempt], summary: { total: 1, submitted: 1, needs_review: 0 }, pagination: { current_page: 1, last_page: 1, per_page: 20, total: 1 } }),
       '/exams': () => ok({ exams: [{ id: 'e1', title: 'ورقة عمل', course_id: 'c1' }] }),
     }));
 

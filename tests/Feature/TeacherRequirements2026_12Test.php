@@ -455,4 +455,27 @@ class TeacherRequirements2026_12Test extends TenantTestCase
 
         $this->assertSame(1, ExamAttempt::where('exam_id', $exam->id)->count());
     }
+
+    /** @test */
+    public function test_the_teacher_attempt_list_route_is_reachable_for_staff_and_closed_to_students(): void
+    {
+        [$tenant, $teacher, $course, $section] = $this->workspace();
+        $student = $this->makeUser();
+        $this->attachToTenant($student, $tenant, 'student');
+        $this->enroll($tenant, $course, $student);
+        $exam = $this->ungradedExam($tenant, $course, $section);
+        $this->attachQuestion($tenant, $exam, $this->manualHtmlQuestion($tenant));
+        $this->submit($student, $tenant, $exam);
+
+        // The exact URL the teacher grading page calls must exist for staff.
+        $this->withHeaders($this->authHeaders($teacher, $tenant))
+            ->getJson('/api/v1/exam-attempts')
+            ->assertOk()
+            ->assertJsonPath('summary.total', 1);
+
+        // A student may never list the tenant's attempts through it.
+        $this->withHeaders($this->authHeaders($student, $tenant))
+            ->getJson('/api/v1/exam-attempts')
+            ->assertForbidden();
+    }
 }

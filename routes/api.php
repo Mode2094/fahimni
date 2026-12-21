@@ -428,7 +428,10 @@ Route::prefix('v1')->group(function () {
             Route::post('exams/{exam}/attempts/{attempt}/grade', [ExamAttemptController::class, 'grade'])->middleware('role:teacher,owner,admin,permission:exams.manage');
             Route::get('exam-attempts/{attempt}', [ExamAttemptController::class, 'show']);
             // كل محاولات الامتحانات في مكان واحد، مع بحث بأسماء الطلاب (المعلم).
-            Route::get('exam-attempts', [ExamAttemptController::class, 'teacherIndex']);
+            // Staff-only: this is the teacher grading/results list, never a
+            // student view (students use student/exam-attempts).
+            Route::get('exam-attempts', [ExamAttemptController::class, 'teacherIndex'])
+                ->middleware('role:teacher,owner,admin,permission:exams.manage');
 
             // ─── Activation Cards ────────────────────────
             Route::get('cards', [ActivationCardController::class, 'index']);

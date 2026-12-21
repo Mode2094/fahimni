@@ -172,7 +172,7 @@ export default function TeacherExamsPage() {
   const load = async () => {
     setLoading(true);
     try {
-      const res = await fetch(`${API}/teacher/exam-attempts?${query()}`, { headers: headers() });
+      const res = await fetch(`${API}/exam-attempts?${query()}`, { headers: headers() });
       const d = await res.json();
       setAttempts(d.attempts || []);
       setSummary(d.summary || null);
