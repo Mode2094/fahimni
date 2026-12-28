@@ -1,5 +1,5 @@
-import { describe, it, expect, beforeEach } from 'vitest';
-import { getDeviceId, parseRawHeaders } from './device';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { getDeviceId, getDeviceName, parseRawHeaders } from './device';
 
 /** The cookie helper the module writes with; jsdom keeps it as a plain string. */
 function cookieValue(name: string): string {
@@ -37,6 +37,39 @@ describe('getDeviceId — stable device identity', () => {
  * value itself contained ': ', and `new Headers(...)` then threw
  * "Failed to construct 'Headers': Invalid value" (reported at /app).
  */
+/**
+ * Regression: the device label was built as "platform · vendor". HTTP header
+ * values travel as Latin-1, so the "·" (U+00B7) was sent as the raw byte 0xB7,
+ * which Postgres rejected as invalid UTF-8 and 500'd video playback. The label
+ * must stay ASCII-only.
+ */
+describe('getDeviceName — header-safe label', () => {
+  const originalPlatform = navigator.platform;
+  const originalVendor = navigator.vendor;
+
+  afterEach(() => {
+    Object.defineProperty(navigator, 'platform', { value: originalPlatform, configurable: true });
+    Object.defineProperty(navigator, 'vendor', { value: originalVendor, configurable: true });
+  });
+
+  it('joins platform and vendor with an ASCII separator', () => {
+    Object.defineProperty(navigator, 'platform', { value: 'Win32', configurable: true });
+    Object.defineProperty(navigator, 'vendor', { value: 'Google Inc.', configurable: true });
+
+    expect(getDeviceName()).toBe('Win32 - Google Inc.');
+  });
+
+  it('strips non-ASCII characters so the header stays Latin-1 safe', () => {
+    Object.defineProperty(navigator, 'platform', { value: 'Windows · x', configurable: true });
+    Object.defineProperty(navigator, 'vendor', { value: 'Google Inc.', configurable: true });
+
+    const name = getDeviceName();
+    // eslint-disable-next-line no-control-regex
+    expect(name).toMatch(/^[\x20-\x7E]*$/);
+    expect(name).not.toContain('·');
+  });
+});
+
 describe('parseRawHeaders', () => {
   it('parses ordinary CRLF/ LF response headers', () => {
     expect(parseRawHeaders('content-type: text/html\r\ncache-control: no-store')).toEqual([
