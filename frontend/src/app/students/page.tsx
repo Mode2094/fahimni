@@ -145,7 +145,7 @@ function StudentsPageInner() {
   const resetDevices = async (s: any) => {
     if (!(await confirmDialog({
       danger: true,
-      description: t(`إعادة تعيين أجهزة ${s.name}؟ سيتم فصل كل أجهزته الحالية ويمكنه الدخول من جهاز جديد.`, `Reset ${s.name}'s devices? All current devices will be unbound and they can log in from a new one.`),
+      description: t(`إعادة تعيين أجهزة ${s.name}؟ سيتم فصل كل أجهزته الحالية ويُطلب منه تسجيل الدخول من جديد، ثم يمكنه الدخول من أي جهاز يريد.`, `Reset ${s.name}'s devices? All current devices will be unbound and they will be asked to sign in again, then can log in from any device they want.`),
     }))) return;
     setBusyId(s.id);
     try {
@@ -155,6 +155,23 @@ function StudentsPageInner() {
       if (profile?.id === s.id) openProfile(s);
       load();
     } catch (err) { toast.error(getApiErrorMessage(err, t('تعذر إعادة تعيين الأجهزة', 'Could not reset the devices'))); }
+    setBusyId('');
+  };
+
+  // إزالة جهاز واحد بعينه (هاتف مفقود، متصفح مشترك) — يُحرَّر مقعده ويُنهى
+  // الارتباط به، ويُطلب من الطالب تسجيل الدخول من جديد.
+  const removeDevice = async (s: any, dv: any) => {
+    if (!(await confirmDialog({
+      danger: true,
+      description: t(`إزالة جهاز «${dv.device_name || t('جهاز غير معروف', 'Unknown device')}»؟ سيُفصل هذا الجهاز ويُطلب من الطالب تسجيل الدخول من جديد.`, `Remove device "${dv.device_name || 'Unknown device'}"? It will be unbound and the student must sign in again.`),
+    }))) return;
+    setBusyId(dv.id);
+    try {
+      const res = await fetch(`${API}/teacher/students/${s.id}/devices/${dv.id}`, { method: 'DELETE', headers: headers() });
+      if (!res.ok) throw new Error();
+      toast.success(t('تمت إزالة الجهاز — سجّل الطالب الدخول من جديد', 'Device removed — the student must sign in again'));
+      if (profile?.id === s.id) openProfile(s);
+    } catch (err) { toast.error(getApiErrorMessage(err, t('تعذر إزالة الجهاز', 'Could not remove the device'))); }
     setBusyId('');
   };
 
@@ -199,7 +216,7 @@ function StudentsPageInner() {
   const resetAllDevices = async () => {
     if (!(await confirmDialog({
       danger: true,
-      description: t('إعادة تعيين أجهزة جميع الطلاب؟ سيتم فصل كل الأجهزة الحالية لكل طالب، ويمكن لكل طالب الدخول من جهاز جديد. لا يمسّ هذا الإجراء حدود الأجهزة ولا صلاحياتها الفردية، ولا ينهي جلسات الطلاب الحالية، ولا بيانات الدروس أو النتائج.', 'Reset devices for all students? Every current device is unbound and each student can log in from a new one. This does not change any device limit or individual grant, does not end existing student sessions, and leaves lesson data and results untouched.'),
+      description: t('إعادة تعيين أجهزة جميع الطلاب؟ سيتم فصل كل الأجهزة الحالية لكل طالب ويُطلب منهم تسجيل الدخول من جديد، ثم يستطيع كل طالب الدخول من أي جهاز يريد. لا يمسّ هذا الإجراء حدود الأجهزة ولا صلاحياتها الفردية، ولا بيانات الدروس أو النتائج.', 'Reset devices for all students? Every current device is unbound and each student is asked to sign in again, then can log in from any device they want. This does not change any device limit or individual grant, and leaves lesson data and results untouched.'),
     }))) return;
     setBusyId('__all__');
     try {
@@ -550,10 +567,18 @@ function StudentsPageInner() {
                   {(profile.devices || []).map((dv: any) => (
                     <div key={dv.id} className="flex items-center gap-3 p-3 rounded-xl bg-gray-50">
                       <Smartphone className="h-4 w-4 text-gray-500 shrink-0" />
-                      <div className="flex-1"><p className="text-sm font-medium" dir="ltr">{dv.device_id}</p><p className="text-[11px] text-gray-400">{dv.device_name} · {dv.ip_address} · {dv.last_seen_at ? new Date(dv.last_seen_at).toLocaleString() : '—'}</p></div>
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm font-medium truncate">{dv.device_name || t('جهاز غير معروف', 'Unknown device')}</p>
+                        <p className="text-[11px] text-gray-400 truncate" dir="ltr">{dv.device_id}</p>
+                        <p className="text-[11px] text-gray-400">{dv.ip_address} · {dv.last_seen_at ? new Date(dv.last_seen_at).toLocaleString() : '—'}</p>
+                      </div>
+                      <Button variant="ghost" size="sm" className="h-8 w-8 shrink-0 text-red-500 hover:bg-red-50" disabled={busyId === dv.id} onClick={() => removeDevice(profile, dv)} aria-label={t('إزالة الجهاز', 'Remove device')} title={t('إزالة الجهاز', 'Remove device')}><Trash2 className="h-3.5 w-3.5" /></Button>
                     </div>
                   ))}
                 </div>
+                <p className="text-[11px] text-muted-foreground mt-2 leading-relaxed">
+                  {t('كل متصفح أو تطبيق يُحتسب جهازاً منفصلاً: متصفح الهاتف ومتصفح الحاسب وداخل تطبيق تيليجرام/واتساب أو التصفح الخاص كلها أجهزة مختلفة. لإزالة جهاز مفرد اضغط سلة المهملات بجانبه؛ ولإعادة تعيينها كلها اضغط «إعادة تعيين الأجهزة» — وسيُطلب من الطالب تسجيل الدخول من جديد.', 'Each browser or app counts as a separate device: phone browser, desktop browser, the in-app Telegram/WhatsApp browser, and private browsing are all different devices. Remove one with its trash button, or reset them all with “Reset devices” — the student will be asked to sign in again.')}
+                </p>
               </div>
 
               <div className="flex gap-2 pt-2 border-t flex-wrap">

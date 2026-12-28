@@ -118,7 +118,7 @@ export async function statefulPost(
   path: string,
   origin: string,
   body: unknown,
-  opts: { cookieHeader?: string | null; deviceId?: string | null } = {},
+  opts: { cookieHeader?: string | null; deviceId?: string | null; deviceName?: string | null } = {},
 ): Promise<{ status: number; data: unknown; cookies: string[] }> {
   if (!AUTH_PATHS.has(path)) {
     throw new Error(`statefulPost is restricted to auth paths, got ${path}`);
@@ -138,6 +138,7 @@ export async function statefulPost(
     const xsrf = xsrfFromJar(jar);
     if (xsrf) headers['X-XSRF-TOKEN'] = xsrf;
     if (opts.deviceId) headers['X-Device-Id'] = opts.deviceId;
+    if (opts.deviceName) headers['X-Device-Name'] = opts.deviceName;
 
     const response = await fetch(`${LARAVEL_API_BASE}${path}`, {
       method: 'POST',

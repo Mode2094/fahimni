@@ -40,7 +40,7 @@ class DeviceBulkResetTest extends TenantTestCase
         return $student;
     }
 
-    public function test_a_teacher_resets_every_students_devices_without_ending_their_sessions(): void
+    public function test_a_teacher_resets_every_students_devices_and_revokes_their_sessions(): void
     {
         $tenant = $this->makeTenant();
         $this->attachSubscription($tenant);
@@ -62,10 +62,11 @@ class DeviceBulkResetTest extends TenantTestCase
 
         $this->assertSame(0, UserDevice::withoutTenant()->where('tenant_id', $tenant->id)->count());
 
-        // Devices are unbound, but existing sessions are NOT revoked: a device
-        // reset is not a sign-out.
-        $this->assertSame($beforeA, $a->fresh()->auth_version);
-        $this->assertSame($beforeB, $b->fresh()->auth_version);
+        // A reset is only real if a still-open session cannot re-register a
+        // removed device and take the released slot back, so the affected
+        // students' sessions are revoked (auth_version bumped).
+        $this->assertSame($beforeA + 1, (int) $a->fresh()->auth_version);
+        $this->assertSame($beforeB + 1, (int) $b->fresh()->auth_version);
     }
 
     public function test_a_teacher_can_clear_every_individual_override_in_one_action(): void

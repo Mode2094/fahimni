@@ -119,7 +119,7 @@ function StudentLoginPageInner() {
       const apiMessage = error?.response?.data?.message;
       if (typeof apiMessage === 'string' && apiMessage.includes('Device limit reached')) {
         setErr(locale === 'ar'
-          ? 'وصلت الحد الأقصى للأجهزة المسموحة. تواصل مع معلمك لإعادة تعيين أجهزتك.'
+          ? 'وصلت الحد الأقصى للأجهزة المسموحة على هذا الحساب. كل متصفح أو تطبيق (مثل المتصفح داخل تيليجرام أو واتساب، أو التصفح الخاص) يُحتسب جهازاً منفصلاً. اطلب من معلمك إعادة تعيين أجهزتك، ثم سجّل الدخول من المتصفح العادي.'
           : apiMessage);
       } else {
         setErr(apiMessage || error?.message || (locale === 'ar' ? 'فشل الدخول' : 'Login failed'));

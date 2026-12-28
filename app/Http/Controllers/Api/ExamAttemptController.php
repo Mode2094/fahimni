@@ -628,8 +628,8 @@ class ExamAttemptController extends Controller
                 'title' => $exam->title,
                 'duration_minutes' => $exam->isPractice() ? null : $exam->duration_minutes,
                 'shuffle_questions' => $exam->shuffle_questions,
-                'anti_cheat_enabled' => $exam->isPractice() ? false : (bool) $exam->anti_cheat_enabled,
-                'anti_cheat_violation_limit' => $exam->isPractice() ? 0 : Exam::ANTI_CHEAT_VIOLATION_LIMIT,
+                'anti_cheat_enabled' => $exam->effectiveAntiCheat(),
+                'anti_cheat_violation_limit' => $exam->effectiveAntiCheat() ? Exam::ANTI_CHEAT_VIOLATION_LIMIT : 0,
                 'allow_resume' => true,
                 'assessment_mode' => $exam->assessment_mode ?? Exam::MODE_GRADED,
                 'is_practice' => $exam->isPractice(),
@@ -764,14 +764,15 @@ class ExamAttemptController extends Controller
      * browser, but the *counter* and the *auto-submit decision* are held here:
      * the count is monotonic (a replay can never reset it), the threshold is the
      * server's constant and is never taken from the client, and reaching it is
-     * stamped on the attempt. A practice exercise has no proctoring, so this is
-     * a no-op there.
+     * stamped on the attempt. An ungraded exercise (practice or a worksheet with
+     * no pass mark) has no proctoring by default, so this is a no-op there — the
+     * teacher must arm it explicitly.
      */
     public function violation(Request $request, string $examId, string $attemptId): JsonResponse
     {
         $exam = Exam::findOrFail($examId);
 
-        if ($exam->isPractice() || ! $exam->anti_cheat_enabled) {
+        if (! $exam->effectiveAntiCheat()) {
             return response()->json(['violations' => 0, 'limit' => 0, 'should_submit' => false]);
         }
 

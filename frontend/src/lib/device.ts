@@ -213,9 +213,15 @@ export function patchFetchSecurity(): void {
       if (!headers.has('X-Device-Id')) {
         headers.set('X-Device-Id', getDeviceId());
       }
+      if (!headers.has('X-Device-Name')) {
+        const name = getDeviceName();
+        if (name) headers.set('X-Device-Name', name);
+      }
     } else if (headers.has('Authorization') && !headers.has('X-Device-Id')) {
       // Legacy/non-API authenticated calls (kept for mobile-web style usage).
       headers.set('X-Device-Id', getDeviceId());
+      const name = getDeviceName();
+      if (name) headers.set('X-Device-Name', name);
     }
 
     return { ...init, headers, credentials: init?.credentials ?? 'same-origin' };

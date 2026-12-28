@@ -23,6 +23,7 @@ export async function POST(request: NextRequest) {
     const { status, data, cookies } = await statefulPost('/auth/2fa/confirm', origin, payload, {
       cookieHeader: request.headers.get('cookie'),
       deviceId: request.headers.get('x-device-id'),
+      deviceName: request.headers.get('x-device-name'),
     });
 
     return jsonWithCookies(status, data, cookies);

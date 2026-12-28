@@ -1,6 +1,6 @@
 'use client';
 
-import { getDeviceId } from '@/lib/device';
+import { getDeviceId, getDeviceName } from '@/lib/device';
 
 /**
  * Client-side auth helpers for the BFF session architecture.
@@ -123,6 +123,10 @@ export function enrichApiInit(input: RequestInfo | URL, init: RequestInit = {}):
     const device = getDeviceId();
     if (device && !headers.has('X-Device-Id')) {
       headers.set('X-Device-Id', device);
+    }
+    if (!headers.has('X-Device-Name')) {
+      const deviceName = getDeviceName();
+      if (deviceName) headers.set('X-Device-Name', deviceName);
     }
 
     if (!headers.has('Accept')) headers.set('Accept', 'application/json');

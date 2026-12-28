@@ -21,6 +21,7 @@ use App\Support\AuditLogger;
 use App\Support\DevicePolicy;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Symfony\Component\Uid\UuidV7;
 
 class TeacherDeviceController extends Controller
@@ -391,13 +392,28 @@ class TeacherDeviceController extends Controller
         $student = User::whereIn('id', Enrollment::where('tenant_id', $tenantId)->pluck('user_id'))
             ->findOrFail($studentId);
 
-        // Unbind the student's registered devices so they can register a new
-        // one. This is deliberately device-scoped: it does NOT change any
-        // device *limit* (default or override) and does NOT force a sign-out —
-        // the student's existing session is theirs and stays valid.
+        $removedIds = UserDevice::where('tenant_id', $tenantId)
+            ->where('user_id', $student->id)
+            ->pluck('device_id')
+            ->all();
+
         $deleted = UserDevice::where('tenant_id', $tenantId)
             ->where('user_id', $student->id)
             ->delete();
+
+        // A reset is only real if the removed devices cannot silently take the
+        // slot back. Any still-open session on a removed device (a stale tab, a
+        // video request) would otherwise re-register it on its very next call
+        // and re-consume the released slot — the exact "reset did not work"
+        // loop teachers hit. Revoking the sessions forces a fresh sign-in, so
+        // the released slot stays released and the student can log in from the
+        // device they actually want to use.
+        $this->revokeSessions($student, $removedIds);
+
+        AuditLogger::log($request, 'teacher.devices_reset', 'user', $student->id, [
+            'tenant_id' => $tenantId,
+            'deleted' => $deleted,
+        ]);
 
         return response()->json([
             'message' => "Devices reset for {$student->name}. They can now log in from a new device.",
@@ -406,12 +422,80 @@ class TeacherDeviceController extends Controller
     }
 
     /**
+     * إزالة جهاز واحد مُحدَّد بمعرّفه.
+     *
+     * Removing one registered device (a lost phone, a shared/unauthorized
+     * browser) frees its slot and revokes the session bound to it. Web sessions
+     * cannot be targeted one-by-one, so the student is asked to sign in again
+     * everywhere — which also guarantees the removed device cannot re-register
+     * silently and take the slot back.
+     */
+    public function removeDevice(Request $request, string $studentId, string $deviceId): JsonResponse
+    {
+        $this->ensureTeacher($request);
+
+        $tenantId = $this->tenantId($request);
+        $student = User::whereIn('id', Enrollment::where('tenant_id', $tenantId)->pluck('user_id'))
+            ->findOrFail($studentId);
+
+        $device = UserDevice::where('tenant_id', $tenantId)
+            ->where('user_id', $student->id)
+            ->where('id', $deviceId)
+            ->first();
+
+        if (! $device) {
+            return response()->json(['message' => 'Device not found.'], 404);
+        }
+
+        $removedDeviceId = $device->device_id;
+        $device->delete();
+
+        $this->revokeSessions($student, [$removedDeviceId]);
+
+        AuditLogger::log($request, 'teacher.device_removed', 'user', $student->id, [
+            'tenant_id' => $tenantId,
+            'device_id' => $removedDeviceId,
+        ]);
+
+        return response()->json([
+            'message' => 'Device removed. The student must sign in again from that device.',
+            'deleted' => 1,
+        ]);
+    }
+
+    /**
+     * End the sessions that could still occupy the slots we just released.
+     *
+     * Bumping `auth_version` invalidates every first-party web (cookie) session
+     * on the next request (see EnsureAccountActive); deleting the student's
+     * Sanctum tokens invalidates every mobile/token session. Both are needed so
+     * a removed device cannot re-register itself through a protected endpoint
+     * (e.g. video playback) without an explicit re-login.
+     *
+     * @param  array<int, string>  $removedDeviceIds
+     */
+    private function revokeSessions(User $student, array $removedDeviceIds = []): void
+    {
+        $student->increment('auth_version');
+
+        $tokens = $student->tokens();
+        if ($removedDeviceIds !== []) {
+            // Prefer precision: only the tokens bound to the devices we removed.
+            // (Web sessions are still covered by the auth_version bump above.)
+            $tokens->whereIn('device_id', $removedDeviceIds);
+        }
+        $tokens->delete();
+    }
+
+    /**
      * إعادة تعيين أجهزة كل طلاب المنصة دفعة واحدة.
      *
      * A term change or a device audit often needs everyone re-approved at once.
      * One query removes every registered device of this tenant's students,
      * scoped strictly to this tenant. Separate from any limit change and from
-     * per-student overrides; it does not force a sign-out.
+     * per-student overrides. It also revokes the affected students' sessions so
+     * a still-open tab cannot silently re-register a removed device and take the
+     * slot back.
      */
     public function resetAllDevices(Request $request): JsonResponse
     {
@@ -427,6 +511,25 @@ class TeacherDeviceController extends Controller
         $deleted = UserDevice::where('tenant_id', $tenantId)
             ->whereIn('user_id', $studentIds)
             ->delete();
+
+        // Release the slots for real: end the sessions of every affected
+        // student so none of them can re-register a removed device without a
+        // fresh sign-in. One bulk bump + one bulk token delete (no per-student
+        // round trips).
+        if ($studentIds->isNotEmpty()) {
+            User::whereIn('id', $studentIds)->increment('auth_version');
+
+            DB::table('personal_access_tokens')
+                ->where('tokenable_type', (new User)->getMorphClass())
+                ->whereIn('tokenable_id', $studentIds)
+                ->delete();
+        }
+
+        AuditLogger::log($request, 'teacher.devices_reset_all', null, null, [
+            'tenant_id' => $tenantId,
+            'deleted' => $deleted,
+            'students' => $studentIds->count(),
+        ]);
 
         return response()->json([
             'message' => 'Devices reset for all students. They can now log in from a new device.',

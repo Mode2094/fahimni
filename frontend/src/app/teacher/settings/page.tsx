@@ -352,6 +352,10 @@ export default function TeacherSettingsPage() {
                     </div>
                   </div>
                 )}
+                <div className="mt-4 flex items-start gap-2 rounded-xl border border-amber-100 bg-amber-50/60 p-3 text-xs text-amber-800">
+                  <MonitorSmartphone className="h-4 w-4 shrink-0 mt-0.5" />
+                  <span className="leading-relaxed">{t('كل متصفح أو تطبيق يُحتسب جهازاً منفصلاً: متصفح الهاتف، ومتصفح الحاسب، والمتصفح داخل تيليجرام أو واتساب، والتصفح الخاص — كلها أجهزة مختلفة. اطلب من طلابك فتح المنصة من المتصفح العادي (كروم أو سفاري) بدل التطبيقات المدمجة لتقليل الأجهزة المحتسبة.', 'Each browser or app counts as a separate device: phone browser, desktop browser, the in-app Telegram/WhatsApp browser, and private browsing are all different devices. Ask students to open the platform in a normal browser (Chrome or Safari) instead of in-app browsers to keep the device count low.')}</span>
+                </div>
               </CardContent>
             </Card>
           )}

@@ -137,6 +137,10 @@ export function ExamEditor({ exam: initialExam, sections, questions, onClose, on
           random_questions_count: Number(exam.random_questions_count) > 0 ? Number(exam.random_questions_count) : null,
           shuffle_questions: !!exam.shuffle_questions,
           shuffle_options: !!exam.shuffle_options,
+          // Tri-state: null keeps the automatic default (proctoring on for a
+          // graded exam, off for an ungraded worksheet/practice); true/false is
+          // the teacher's explicit choice. Only sent when they actually chose.
+          anti_cheat_enabled: exam.anti_cheat_explicit ?? null,
           is_published: !!exam.is_published,
         }),
       });
@@ -568,6 +572,24 @@ export function ExamEditor({ exam: initialExam, sections, questions, onClose, on
                     : t('اختبار رسمي مُقيَّم: وقت، ودرجة نجاح، ومحاولات، ومكافحة غش. يظهر في المعدلات وترتيب الطلاب.', 'A formal graded exam: timer, pass mark, attempts, and anti-cheat. It counts toward averages and the leaderboard.')}
                 </p>
               </div>
+              {/* مراقبة الاختبار: مفتاح مستقل لكل ورقة عمل/اختبار. مُطفأ
+                  تلقائياً للأوراق والتمارين غير المُقيَّمة، فلا تُحتسب مغادرة
+                  الصفحة ولا يُسلَّم الاختبار تلقائياً إلا إذا فعّله المعلم.
+                  تمرين المهارة (وضع التمرين) لا يُراقَب أبداً. */}
+              {exam.assessment_mode !== 'practice' && (
+                <div className="space-y-2 rounded-xl border p-3">
+                  <Switch
+                    checked={!!exam.anti_cheat_enabled}
+                    onCheckedChange={(v) => setExam({ ...exam, anti_cheat_enabled: v, anti_cheat_explicit: v })}
+                    label={t('تفعيل نظام مراقبة الاختبار', 'Enable exam proctoring (anti-cheat)')}
+                  />
+                  <p className="text-[11px] text-muted-foreground">
+                    {exam.anti_cheat_enabled
+                      ? t('مُفعّل: مغادرة الصفحة أو تبديل التطبيق تُسجَّل مخالفة، و٣ مخالفات = تسليم تلقائي. النسخ والنقر الأيمن معطّلان.', 'ON: leaving the page or switching apps counts as a violation; 3 = auto-submit. Copy and right-click are disabled.')
+                      : t('مُطفأ: التنقل بين النوافذ أو تصغير المتصفح لا يُسجَّل ولا يُسلِّم الاختبار تلقائياً. مناسب لأوراق العمل والتمارين غير المُقيَّمة.', 'OFF: tab-switching or minimizing is not recorded and never auto-submits. Best for ungraded worksheets and practice.')}
+                  </p>
+                </div>
+              )}
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                 <div className="space-y-2"><Label>{t('المدة (دقائق)', 'Duration (min)')}</Label><Input type="number" disabled={exam.assessment_mode === 'practice'} value={exam.duration_minutes} onChange={(e) => setExam({ ...exam, duration_minutes: e.target.value })} className="h-11" /></div>
                 <div className="space-y-2"><Label>{t('درجة النجاح %', 'Pass mark %')}</Label><Input type="number" disabled={exam.assessment_mode === 'practice'} value={exam.pass_mark_percent} onChange={(e) => setExam({ ...exam, pass_mark_percent: e.target.value })} className="h-11" /></div>
