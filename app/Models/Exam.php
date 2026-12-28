@@ -54,6 +54,25 @@ class Exam extends Model
     }
 
     /**
+     * Is proctoring actually armed for this exam?
+     *
+     * A skill practice is never proctored: it has no timer or score, so an
+     * auto-submit would be meaningless. A worksheet/exam (graded or not)
+     * follows the teacher's explicit choice in `anti_cheat_enabled`, or the
+     * automatic default when they never chose: ON for a formal graded exam, OFF
+     * for an ungraded worksheet (no pass mark) — so a tab switch on an ungraded
+     * worksheet can never fire a violation or auto-submit.
+     */
+    public function effectiveAntiCheat(): bool
+    {
+        if ($this->isPractice()) {
+            return false;
+        }
+
+        return $this->anti_cheat_enabled ?? ! $this->isUngraded();
+    }
+
+    /**
      * A graded assessment that genuinely needs a teacher's manual review: a
      * real pass mark exists and it is not a skill practice. The negation of
      * {@see isUngraded()}, expressed in SQL for queue/counter queries.

@@ -461,7 +461,7 @@ function ProtectedVideoPlayer({ videoId, onProgress }, ref) {
       <div className="aspect-video bg-black rounded-2xl overflow-hidden flex items-center justify-center">
         <div className="text-center text-white/70 space-y-3">
           <ShieldAlert className="h-14 w-14 mx-auto" />
-          <p>وصلت الحد المسموح للأجهزة — تواصل مع معلمك لإعادة تعيين أجهزتك</p>
+          <p className="max-w-md text-sm leading-relaxed">وصلت الحد المسموح للأجهزة — كل متصفح أو تطبيق (المتصفح داخل تيليجرام/واتساب أو التصفح الخاص) يُحتسب جهازاً منفصلاً. اطلب من معلمك إعادة تعيين أجهزتك، ثم سجّل الدخول من المتصفح العادي.</p>
         </div>
       </div>
     );

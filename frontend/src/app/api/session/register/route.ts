@@ -17,6 +17,7 @@ export async function POST(request: NextRequest) {
   try {
     const { status, data, cookies } = await statefulPost('/auth/register', origin, payload, {
       deviceId: request.headers.get('x-device-id'),
+      deviceName: request.headers.get('x-device-name'),
     });
 
     return jsonWithCookies(status, data, cookies);

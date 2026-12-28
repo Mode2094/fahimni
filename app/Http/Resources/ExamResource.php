@@ -21,7 +21,10 @@ class ExamResource extends JsonResource
             'is_ungraded' => $this->isUngraded(),
             'max_attempts' => $this->max_attempts,
             'random_questions_count' => $this->random_questions_count,
-            'anti_cheat_enabled' => $this->anti_cheat_enabled,
+            // The resolved proctoring state (auto for ungraded = OFF), plus the
+            // teacher's raw tri-state choice so the editor switch reflects it.
+            'anti_cheat_enabled' => $this->effectiveAntiCheat(),
+            'anti_cheat_explicit' => $this->anti_cheat_enabled,
             'assessment_mode' => $this->assessment_mode ?? 'graded',
             'shuffle_questions' => $this->shuffle_questions,
             'shuffle_options' => $this->shuffle_options,
