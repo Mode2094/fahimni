@@ -91,9 +91,19 @@ class DevicePolicy
             return null;
         }
 
-        $deviceId = substr((string) $deviceId, 0, 100);
+        $deviceId = substr(self::normalizeUtf8((string) $deviceId), 0, 100);
 
-        $deviceName = substr((string) ($request->header('X-Device-Name') ?? $request->input('device_name') ?? ''), 0, 190);
+        if ($deviceId === '') {
+            return null;
+        }
+
+        // Header values travel as Latin-1, so a browser sends "Windows · …" as
+        // the single byte 0xB7 — which Postgres rejects as invalid UTF-8. That
+        // aborted this transaction and returned 500 from the caller (video
+        // playback). Normalise the label before it ever reaches the database.
+        $deviceName = self::sanitizeDeviceName(
+            (string) ($request->header('X-Device-Name') ?? $request->input('device_name') ?? '')
+        );
         $ip = $request->ip();
 
         return DB::transaction(function () use ($tenantId, $student, $deviceId, $deviceName, $ip) {
@@ -145,5 +155,38 @@ class DevicePolicy
     public static function globalRegistrationEnabled(): bool
     {
         return (bool) PlatformSetting::get('registration_enabled', true);
+    }
+
+    /**
+     * Coerce a client-supplied device label into a string Postgres can store.
+     *
+     * HTTP header values are Latin-1 on the wire: the browser sends "Windows · …"
+     * as the single byte 0xB7, not the UTF-8 pair C2 B7. Postgres rejects that
+     * lone byte ("invalid byte sequence for encoding UTF8"), which used to abort
+     * the registration transaction and 500 the endpoint that triggered it. Body
+     * input is already UTF-8, so: keep valid UTF-8 untouched, otherwise re-decode
+     * as Windows-1252, then drop control characters and cap the length.
+     */
+    private static function sanitizeDeviceName(string $value): string
+    {
+        return trim(mb_substr(self::normalizeUtf8($value), 0, 190));
+    }
+
+    /**
+     * Ensure a value read from a client header is valid UTF-8, so a raw wire
+     * byte can never make a database write fail. Latin-1 (the header default) is
+     * re-decoded as Windows-1252; control characters are dropped.
+     */
+    private static function normalizeUtf8(string $value): string
+    {
+        if ($value === '') {
+            return '';
+        }
+
+        if (! mb_check_encoding($value, 'UTF-8')) {
+            $value = mb_convert_encoding($value, 'UTF-8', 'Windows-1252');
+        }
+
+        return preg_replace('/[\x00-\x1F\x7F]/u', '', $value) ?? '';
     }
 }

@@ -70,8 +70,14 @@ export function getDeviceId(): string {
 export function getDeviceName(): string {
   if (typeof window === 'undefined') return '';
   const nav = navigator as any;
-  const ua = nav.userAgentData?.platform || navigator.platform || 'device';
-  return `${ua} · ${navigator.vendor || ''}`.trim().slice(0, 180) || 'device';
+  const platform = String(nav.userAgentData?.platform || navigator.platform || '').trim();
+  const vendor = String(navigator.vendor || '').trim();
+  // HTTP header values are transmitted as Latin-1, so any non-ASCII character
+  // (the previous "·" separator became the raw byte 0xB7) is rejected by the
+  // database as invalid UTF-8 — which 500'd video playback. Keep the label
+  // ASCII-only: join with " - " and drop anything outside printable ASCII.
+  const label = [platform, vendor].filter(Boolean).join(' - ');
+  return label.replace(/[^\x20-\x7E]/g, '').trim().slice(0, 180) || 'device';
 }
 
 function readCookie(name: string): string | null {

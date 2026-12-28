@@ -115,4 +115,46 @@ class DevicePolicyTest extends TenantTestCase
         $this->assertSame('only-this-id', $row->device_id);
         $this->assertSame('', $row->device_name); // nothing invented
     }
+
+    /**
+     * Regression: browsers send HTTP header values as Latin-1, so the label
+     * "Windows · Google Inc." arrives as the single byte 0xB7. Postgres rejects
+     * that byte as invalid UTF-8, which aborted the registration transaction and
+     * 500'd the endpoint calling it (video playback). The label must be stored
+     * as valid UTF-8 no matter the wire encoding.
+     */
+    public function test_a_latin1_device_name_is_normalised_to_valid_utf8(): void
+    {
+        [$tenant, $student] = $this->student();
+
+        $rawLatin1 = "Windows \xb7 Google Inc."; // 0xB7 = Latin-1 middle dot
+
+        $this->assertNull(DevicePolicy::register($this->requestWith('device-latin1', $rawLatin1), $tenant->id, $student));
+
+        $stored = (string) UserDevice::withoutTenant()->where('user_id', $student->id)->value('device_name');
+        $this->assertTrue(mb_check_encoding($stored, 'UTF-8'));
+        $this->assertSame("Windows · Google Inc.", $stored);
+    }
+
+    public function test_control_characters_in_the_device_name_are_stripped(): void
+    {
+        [$tenant, $student] = $this->student();
+
+        DevicePolicy::register($this->requestWith('device-ctl', "QA\x01 Device"), $tenant->id, $student);
+
+        $stored = UserDevice::withoutTenant()->where('user_id', $student->id)->value('device_name');
+        $this->assertSame('QA Device', $stored);
+    }
+
+    public function test_a_latin1_device_id_is_normalised_to_valid_utf8(): void
+    {
+        [$tenant, $student] = $this->student();
+
+        // Same wire-encoding hazard as the label: an id carrying a raw byte must
+        // not be able to make the insert fail on Postgres.
+        $this->assertNull(DevicePolicy::register($this->requestWith("dev-\xb7-x"), $tenant->id, $student));
+
+        $stored = (string) UserDevice::withoutTenant()->where('user_id', $student->id)->value('device_id');
+        $this->assertTrue(mb_check_encoding($stored, 'UTF-8'));
+    }
 }

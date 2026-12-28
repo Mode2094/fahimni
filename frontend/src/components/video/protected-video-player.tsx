@@ -2,7 +2,7 @@
 
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import Hls from 'hls.js';
-import { ShieldAlert, Loader2, Maximize2, Minimize2 } from 'lucide-react';
+import { ShieldAlert, Loader2, Maximize2, Minimize2, RefreshCw } from 'lucide-react';
 import { getDeviceId } from '@/lib/device';
 import { canResume, shouldPersist, formatClock, addWatchedBucket } from '@/lib/watch-position';
 import { WatermarkOverlay } from '@/components/video/watermark-overlay';
@@ -473,6 +473,18 @@ function ProtectedVideoPlayer({ videoId, onProgress }, ref) {
         <div className="text-center text-white/70 space-y-3">
           <ShieldAlert className="h-14 w-14 mx-auto" />
           <p>تعذر تحميل الفيديو. حاول مرة أخرى.</p>
+          {/* Recovery: re-request a fresh signed URL and re-attach the stream
+              (handles an expired token or a transient CDN/network failure). */}
+          {error !== 'access_denied' && (
+            <button
+              type="button"
+              onClick={() => loadPlayback(true)}
+              className="inline-flex items-center gap-2 rounded-lg bg-white/10 hover:bg-white/20 px-4 py-2 text-sm text-white transition-colors"
+            >
+              <RefreshCw className="h-4 w-4" />
+              إعادة المحاولة
+            </button>
+          )}
         </div>
       </div>
     );
