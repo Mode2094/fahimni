@@ -433,7 +433,7 @@ GETENTSTUB
         "SUPER_ADMIN_PASSWORD=$PW" \
         bash "$SCRIPT" \
           --skip-host-bootstrap --skip-firewall --skip-swap \
-          --edge-dir "$work/t9/edge" --caddy-env-file "$work/t9/caddy.env" \
+          --edge-dir "$work/edge" --caddy-env-file "$work/t9/caddy.env" \
           --release-sha "$FAKE_SHA" --branch "$FAKE_BRANCH" \
           --stack-dir "$work/stack" --env-file "$work/t9/production.env" \
           --domain fahimni.test --api-domain api.fahimni.test "$@")
@@ -449,13 +449,19 @@ GETENTSTUB
       fail "caddy-enabled run failed"
       sed 's/^/    | /' "$work/run4.log" | tail -40 >&2
     fi
-    if [ -f "$work/t9/edge/docker-compose.caddy.yml" ] && [ -f "$work/t9/edge/fahimni-standalone.caddy" ]; then
+    edge_ok=0
+    if [ "${EUID:-$(id -u)}" -eq 0 ]; then
+      { [ -f "$work/edge/docker-compose.caddy.yml" ] && [ -f "$work/edge/fahimni-standalone.caddy" ]; } && edge_ok=1
+    elif sudo test -f "$work/edge/docker-compose.caddy.yml" && sudo test -f "$work/edge/fahimni-standalone.caddy"; then
+      edge_ok=1
+    fi
+    if [ "$edge_ok" = 1 ]; then
       pass "edge compose + Caddyfile staged outside releases/"
     else
-      fail "the edge files were not staged at $work/t9/edge"
+      fail "the edge files were not staged at $work/edge"
     fi
     if grep -q 'staging the edge config on a stable path' "$work/run4.log"; then pass "installer logs the staging step"; else fail "no staging log line"; fi
-    if read_root "$work/t9/caddy.env" 2>/dev/null | grep -q "^FAHIMNI_CADDYFILE=$work/t9/edge/fahimni-standalone.caddy$"; then
+    if read_root "$work/t9/caddy.env" 2>/dev/null | grep -q "^FAHIMNI_CADDYFILE=$work/edge/fahimni-standalone.caddy$"; then
       pass "caddy.env pins FAHIMNI_CADDYFILE to the stable edge dir"
     else
       fail "caddy.env does not pin FAHIMNI_CADDYFILE to the stable edge dir"
