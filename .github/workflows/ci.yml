@@ -208,6 +208,13 @@ jobs:
         # file and never rotates the database password.
         run: deploy/tests/fresh-install-test.sh
 
+      - name: Outage prevention (uptime probe, stable edge path, prune guard)
+        # Guards the 2026-12-30 522 fixes: the uptime probe's up/down/confirm/
+        # recovered behaviour (stubbed curl), the external GitHub Actions probe
+        # wiring, the installer staging the edge on a stable path, and docker-gc
+        # refusing to prune a release a container still mounts.
+        run: deploy/tests/outage-prevention-test.sh
+
       - name: Standalone Caddy edge validates and joins only the proxy network
         # Proves the fresh-install TLS edge is well-formed and independent: the
         # configures only Caddy's own compose file, publishes 80/443, joins the

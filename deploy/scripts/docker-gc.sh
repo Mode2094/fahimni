@@ -10,6 +10,9 @@
 #     application storage, or Bunny assets.
 #   * ALWAYS keeps the current release images and the recorded rollback
 #     images (.previous-tag), plus the newest prior release set.
+#   * NEVER removes a release directory that a container still bind-mounts a
+#     path from (see container_uses_path) — that is what turned a pruned release
+#     into the 2026-12-30 522 when the container restarted.
 #   * Skips entirely while a deploy/build runs or a deploy lock is held.
 #
 # Bounds (avoid the slow disk-fill observed on 2026-11-23):
@@ -55,6 +58,27 @@ for t in "${ALL_TAGS[@]:-}"; do (( ${#KEEP_TAGS[@]} >= KEEP_IMAGES )) && break; 
 
 tag_kept() { local t="$1" k; for k in "${KEEP_TAGS[@]:-}"; do [[ "$k" == "$t" ]] && return 0; done; return 1; }
 
+# True when ANY container (running or stopped) has a bind mount whose source is
+# inside <dir>. A release directory that a container still mounts must NEVER be
+# removed: the mount source would vanish and the container would fail on its next
+# restart — the exact 2026-12-30 522 mechanism (edge Caddyfile inside a pruned
+# release). This is a belt-and-braces guard behind the stable edge directory.
+container_uses_path() {
+  local dir="$1" src
+  dir="${dir%/}"
+  while IFS= read -r src; do
+    case "$src" in
+      "$dir"|"$dir"/*) return 0 ;;
+    esac
+  done < <(
+    docker ps -aq 2>/dev/null | while IFS= read -r cid; do
+      [[ -n "$cid" ]] || continue
+      docker inspect -f '{{range .Mounts}}{{println .Source}}{{end}}' "$cid" 2>/dev/null || true
+    done
+  )
+  return 1
+}
+
 log "existing tags: ${ALL_TAGS[*]:-none}"
 log "keep image tags: ${KEEP_TAGS[*]:-none}"
 
@@ -93,6 +117,10 @@ for d in "$STACK"/releases/*/; do
   [[ -d "$d" ]] || continue
   base="$(basename "$d")"
   [[ -n "${KEEP_DIRS[$base]:-}" ]] && continue
+  if container_uses_path "$d"; then
+    log "kept release $base (a container mounts a path inside it)"
+    continue
+  fi
   rm -rf -- "$d" && log "removed release $base"
 done
 

@@ -1,0 +1,46 @@
+name: Uptime probe (external)
+
+# Runs on GitHub's runners — OUTSIDE the production VPS — so it still alerts when
+# the whole server, its network, or the TLS edge is down. The on-host cron
+# (/usr/local/bin/fahimni-uptime-probe, installed per deploy/MAINTENANCE.md)
+# covers the fast path every minute; this is the off-host safety net.
+#
+# Alert delivery: the script POSTs to the ntfy topic in the repository secret
+# FAHIMNI_ALERT_NTFY_URL. The topic is a secret, never the workflow file, so a
+# public repo cannot leak it. If the secret is missing the probe still runs and
+# turns the job red, but cannot push a notification.
+#
+# NOTE: GitHub disables SCHEDULED workflows on a public repo after 60 days without
+# repository activity; GitHub then emails the owner. If this ever happens, the
+# on-host cron probe keeps working — re-enable the workflow from the Actions tab.
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: uptime-probe
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Probe the public endpoints
+        env:
+          FAHIMNI_ALERT_NTFY_URL: ${{ secrets.FAHIMNI_ALERT_NTFY_URL }}
+          FAHIMNI_PROBE_URLS: >-
+            https://fahimni.me/,
+            https://fahimni.me/student/login,
+            https://api.fahimni.me/up,
+            https://www.maryammath.com/,
+            https://www.maryammath.com/student/login
+          FAHIMNI_PROBE_TIMEOUT: '20'
+        run: bash deploy/scripts/uptime-probe.sh --confirm-delay 10

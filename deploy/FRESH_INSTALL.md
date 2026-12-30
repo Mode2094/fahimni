@@ -89,6 +89,7 @@ Then sign in at `https://fahimni.me/admin/login`.
 | `--branch` / `--release-sha` | pin exactly what is deployed (default: branch tip) |
 | `--admin-email` / `--admin-password` / `--admin-name` | first super-admin |
 | `--stack-dir` / `--env-file` | paths (default `/opt/fahimni/production`, `/etc/fahimni/production.env`) |
+| `--edge-dir` / `--caddy-env-file` | stable edge dir + caddy env (default `/opt/fahimni/edge`, `/etc/fahimni/caddy.env`) |
 | `--skip-host-bootstrap` | host already has Docker/git/etc |
 | `--skip-firewall` / `--skip-swap` | opt out of UFW / swapfile |
 | `--no-caddy` | bring your own TLS terminator |
@@ -123,6 +124,10 @@ sudo bash /opt/fahimni/production/current/deploy/scripts/fresh-install.sh --veri
 - Docker daemon reachable; every container `running`; `migrate` exited `0`.
 - **Project isolation**: the Caddy edge runs in its own compose project
   (`fahimni-edge`), separate from the app (`fahimni`).
+- **Stable edge path**: the edge compose + Caddyfile are staged in
+  `/opt/fahimni/edge` (never a prunable `releases/<sha>` dir) and the running
+  edge mounts the Caddyfile from there — so a release prune or a reboot can
+  never invalidate the mount source (the 2026-12-30 Cloudflare 522 cause).
 - Loopback health: `/up`, `/api/health`, `/api/health/live`, `/api/health/ready`,
   `/` all `200`.
 - Database: migrations `Ran`, a super-admin row exists.

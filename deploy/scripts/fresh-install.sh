@@ -43,6 +43,11 @@ CADDY_ENVF="${FAHIMNI_CADDY_ENV_FILE:-/etc/fahimni/caddy.env}"
 # can never stop/replace the app stack (project `fahimni`). See
 # deploy/caddy/docker-compose.caddy.yml. Overridable only for tests.
 EDGE_PROJECT="${FAHIMNI_EDGE_PROJECT:-fahimni-edge}"
+# Stable, release-INDEPENDENT directory that holds the edge's compose file and
+# Caddyfile. It is NEVER pruned by the release cleanup (docker-gc removes
+# releases/*/ only), so a bind-mount source can no longer vanish under a running
+# container — the exact 2026-12-30 522 root cause. Overridable only for tests.
+EDGE_DIR="${FAHIMNI_EDGE_DIR:-/opt/fahimni/edge}"
 CREDS_FILE="${FAHIMNI_ADMIN_CREDS_FILE:-/root/fahimni-admin-credentials.txt}"
 REPO_URL="${FAHIMNI_REPO_URL:-https://github.com/Mode2094/fahimni.git}"
 DEPLOY_USER="${FAHIMNI_DEPLOY_USER:-fahimni}"
@@ -69,6 +74,8 @@ Fahimni — standalone fresh install for a clean Ubuntu 24.04 VPS (must run as r
   --admin-name NAME      super-admin display name          (default «مسؤول منصة فهمني»)
   --stack-dir PATH       install root                      (default /opt/fahimni/production)
   --env-file PATH        generated env file                (default /etc/fahimni/production.env)
+  --edge-dir PATH        stable Caddy edge directory       (default /opt/fahimni/edge)
+  --caddy-env-file PATH  generated caddy env file          (default /etc/fahimni/caddy.env)
   --skip-host-bootstrap  do not apt-install Docker/git/etc (host already prepared)
   --skip-firewall        do not configure UFW
   --skip-swap            do not create a swapfile
@@ -90,6 +97,8 @@ while [ $# -gt 0 ]; do
     --admin-name)           ADMIN_NAME="${2:?}"; shift 2 ;;
     --stack-dir)            STACK="${2:?}"; shift 2 ;;
     --env-file)             ENVF="${2:?}"; shift 2 ;;
+    --edge-dir)             EDGE_DIR="${2:?}"; shift 2 ;;
+    --caddy-env-file)       CADDY_ENVF="${2:?}"; shift 2 ;;
     --skip-host-bootstrap)  DO_BOOTSTRAP=0; shift ;;
     --skip-firewall)        DO_FIREWALL=0; shift ;;
     --skip-swap)            DO_SWAP=0; shift ;;
@@ -342,6 +351,11 @@ render_caddy_env() {
     printf 'FAHIMNI_API_DOMAIN=%s\n' "$API_DOMAIN"
     printf 'FAHIMNI_UPSTREAM=%s:80\n' "$proxy_alias"
     printf 'ACME_EMAIL=%s\n' "$ACME_EMAIL"
+    # Pin the Caddyfile to the STABLE edge directory (never a prunable release
+    # dir). The compose file consumes this via ${FAHIMNI_CADDYFILE:-...}. If the
+    # source is missing, the edge fails loudly instead of Docker silently
+    # creating an empty directory (the 522 root cause).
+    printf 'FAHIMNI_CADDYFILE=%s/fahimni-standalone.caddy\n' "$EDGE_DIR"
   } > "$CADDY_ENVF"
   chmod 600 "$CADDY_ENVF"
   log "Caddy env ready: $CADDY_ENVF"
@@ -410,6 +424,24 @@ wait_for_health() {
 }
 
 # ── 8. standalone Caddy edge ─────────────────────────────────────────────────
+# Copy the edge's compose file and Caddyfile OUT of the release into the stable
+# EDGE_DIR. The release directory is prunable (see docker-gc.sh); EDGE_DIR is
+# not. Mounting from EDGE_DIR is what makes a reboot safe: a container started
+# from a release-relative path keeps an already-deleted mount source hidden
+# until it restarts, then fails (the 2026-12-30 522). Idempotent: files are
+# re-staged on every install so they always match the release being deployed.
+stage_edge() {
+  if [ "$DO_CADDY" -ne 1 ]; then return 0; fi
+  local src="$REL/deploy/caddy"
+  [ -f "$src/docker-compose.caddy.yml" ] || die "caddy compose file missing from the release"
+  [ -f "$src/fahimni-standalone.caddy" ] || die "Caddyfile missing from the release"
+  log "staging the edge config on a stable path: $EDGE_DIR"
+  mkdir -p "$EDGE_DIR"
+  install -m 644 "$src/docker-compose.caddy.yml" "$EDGE_DIR/docker-compose.caddy.yml"
+  install -m 644 "$src/fahimni-standalone.caddy" "$EDGE_DIR/fahimni-standalone.caddy"
+  chown "$DEPLOY_USER:$DEPLOY_USER" "$EDGE_DIR" "$EDGE_DIR"/* 2>/dev/null || true
+}
+
 wait_public_edge() {
   if [ "$DO_CADDY" -ne 1 ]; then return 0; fi
   log "waiting up to ${ACME_GRACE}s for automatic HTTPS on https://$DOMAIN"
@@ -423,12 +455,14 @@ wait_public_edge() {
 
 setup_caddy() {
   if [ "$DO_CADDY" -ne 1 ]; then log "Caddy edge skipped (--no-caddy)"; return 0; fi
-  [ -f "$REL/deploy/caddy/docker-compose.caddy.yml" ] || die "caddy compose file missing from the release"
+  [ -f "$EDGE_DIR/docker-compose.caddy.yml" ] || die "caddy compose file missing from $EDGE_DIR (stage_edge did not run)"
   log "starting standalone Caddy edge (project $EDGE_PROJECT; automatic HTTPS for $DOMAIN, $API_DOMAIN)"
+  # Run from EDGE_DIR (a stable path), NOT the release: the bind-mount source in
+  # caddy.env is absolute and pruning a release can never invalidate it.
   # `-p "$EDGE_PROJECT"` is explicit and has the highest precedence: the edge is
   # ALWAYS its own compose project, never the app's `fahimni`. This is what stops
   # `--remove-orphans` on either side from touching the other stack's containers.
-  ( cd "$REL" && docker compose -p "$EDGE_PROJECT" -f deploy/caddy/docker-compose.caddy.yml \
+  ( cd "$EDGE_DIR" && docker compose -p "$EDGE_PROJECT" -f docker-compose.caddy.yml \
       --env-file "$CADDY_ENVF" up -d --remove-orphans ) || die "could not start the Caddy edge"
 }
 
@@ -514,6 +548,29 @@ verify_all() {
   fi
 
   if [ "$DO_CADDY" -eq 1 ]; then
+    printf '\n=== edge config on a stable path (survives a release prune + reboot) ===\n'
+    if [ -f "$EDGE_DIR/docker-compose.caddy.yml" ] && [ -f "$EDGE_DIR/fahimni-standalone.caddy" ]; then
+      vpass "edge config staged outside ${STACK##*/}/releases ($EDGE_DIR)"
+    else
+      vfail "edge config is not staged at $EDGE_DIR (a release prune could break the edge)"
+    fi
+    if grep -q "^FAHIMNI_CADDYFILE=$EDGE_DIR/" "$CADDY_ENVF" 2>/dev/null; then
+      vpass "caddy.env pins the Caddyfile to $EDGE_DIR"
+    else
+      vfail "caddy.env does not pin FAHIMNI_CADDYFILE to $EDGE_DIR"
+    fi
+    local edge_cid esrc
+    edge_cid="$(docker ps -q --filter "label=com.docker.compose.project=$EDGE_PROJECT" 2>/dev/null | head -1)"
+    esrc=""
+    if [ -n "$edge_cid" ]; then
+      esrc="$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/etc/caddy/Caddyfile"}}{{.Source}}{{end}}{{end}}' "$edge_cid" 2>/dev/null || true)"
+    fi
+    case "$esrc" in
+      "$EDGE_DIR"/*) vpass "running edge mounts the Caddyfile from $EDGE_DIR" ;;
+      "")            vwarn "could not read the running edge's Caddyfile mount source" ;;
+      *)             vfail "running edge mounts the Caddyfile from $esrc (want $EDGE_DIR/...)" ;;
+    esac
+
     printf '\n=== public HTTPS (SSL) ===\n'
     code="$(http_code "https://$DOMAIN/")"
     if [ "$code" = 200 ]; then vpass "https://$DOMAIN/ -> 200"; else vfail "https://$DOMAIN/ -> $code"; fi
@@ -627,6 +684,7 @@ main() {
   clone_release
   generate_env
   render_caddy_env
+  stage_edge
   create_network
   build_and_up
   wait_for_migrate
