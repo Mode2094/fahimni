@@ -37,9 +37,23 @@ services:
       FAHIMNI_UPSTREAM: "${FAHIMNI_UPSTREAM:-fahimni-prod:80}"
       ACME_EMAIL: "${ACME_EMAIL:?ACME_EMAIL must be set in caddy.env for automatic HTTPS}"
     volumes:
-      - ${FAHIMNI_CADDYFILE:-./fahimni-standalone.caddy}:/etc/caddy/Caddyfile:ro
-      - caddy_data:/data
-      - caddy_config:/config
+      # Long syntax with create_host_path: false is DELIBERATE. With the default
+      # (true) Docker silently creates an empty DIRECTORY when the source file is
+      # missing, then fails with a confusing "not a directory" error on start —
+      # exactly the 2026-12-30 Cloudflare 522. With false the edge refuses to
+      # start and says the source is missing, which is honest and immediate.
+      - type: bind
+        source: ${FAHIMNI_CADDYFILE:-./fahimni-standalone.caddy}
+        target: /etc/caddy/Caddyfile
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: volume
+        source: caddy_data
+        target: /data
+      - type: volume
+        source: caddy_config
+        target: /config
     networks:
       - fahimni-proxy
     healthcheck:

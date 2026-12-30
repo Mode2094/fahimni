@@ -350,8 +350,14 @@ if [ "${1:-}" = "s_client" ]; then exit 0; fi
 exec /usr/bin/openssl "$@"
 SSLSTUB
 
-  # user/group stubs (a real fahimni user cannot be created hermetically).
-  for c in useradd usermod getent; do printf '#!/usr/bin/env bash\nexit 0\n' > "$bin/$c"; done
+  # user/group stubs (a real fahimni user cannot be created hermetically);
+  # getent must resolve hostnames so the edge's DNS verification can pass.
+  for c in useradd usermod; do printf '#!/usr/bin/env bash\nexit 0\n' > "$bin/$c"; done
+  cat > "$bin/getent" <<'GETENTSTUB'
+#!/usr/bin/env bash
+if [ "${1:-}" = "ahostsv4" ]; then printf '127.0.0.1  STREAM %s\n' "${2:-host}"; fi
+exit 0
+GETENTSTUB
   chmod +x "$bin"/*
 
   PW="Str0ng-Passw0rd-9f3a"
@@ -411,6 +417,55 @@ SSLSTUB
     if grep -q 'keeping the existing admin email' "$work/run3.log"; then pass "existing admin email is kept on re-run"; else fail "admin email was not preserved"; fi
     admin_email_now="$(read_root "$work/t9/production.env" | sed -n 's/^SUPER_ADMIN_EMAIL=//p' | head -1 || true)"
     if [ "$admin_email_now" = "admin@fahimni.test" ]; then pass "admin email unchanged without an explicit request"; else fail "admin email changed to '$admin_email_now'"; fi
+
+    # ── T9b: a Caddy-enabled run stages the edge on a STABLE path ──────────────
+    # The 2026-12-30 522 root cause: the edge mounted a Caddyfile from inside a
+    # prunable release dir. The installer must now copy the edge files into a
+    # release-independent directory and pin FAHIMNI_CADDYFILE to it.
+    printf '\n-- T9b the edge is staged on a stable path\n'
+    run_installer_caddy() {
+      local logfile="$1"; shift
+      local cmd=(env "PATH=$bin:$PATH" \
+        "FAKE_SRC=$REPO_DIR" "FAKE_SHA=$FAKE_SHA" "FAKE_BRANCH=$FAKE_BRANCH" \
+        "FAKE_LOGO=$REPO_DIR/frontend/public/logo.png" \
+        "DOCKER_STATE=$work/dstate" \
+        "FAHIMNI_ADMIN_CREDS_FILE=$work/creds.txt" \
+        "SUPER_ADMIN_PASSWORD=$PW" \
+        bash "$SCRIPT" \
+          --skip-host-bootstrap --skip-firewall --skip-swap \
+          --edge-dir "$work/t9/edge" --caddy-env-file "$work/t9/caddy.env" \
+          --release-sha "$FAKE_SHA" --branch "$FAKE_BRANCH" \
+          --stack-dir "$work/stack" --env-file "$work/t9/production.env" \
+          --domain fahimni.test --api-domain api.fahimni.test "$@")
+      if [ "${EUID:-$(id -u)}" -eq 0 ]; then
+        "${cmd[@]}" > "$logfile" 2>&1
+      else
+        sudo -E "${cmd[@]}" 2>&1 | tee "$logfile" >/dev/null
+      fi
+    }
+    if run_installer_caddy "$work/run4.log"; then
+      pass "caddy-enabled run succeeded"
+    else
+      fail "caddy-enabled run failed"
+      sed 's/^/    | /' "$work/run4.log" | tail -40 >&2
+    fi
+    if [ -f "$work/t9/edge/docker-compose.caddy.yml" ] && [ -f "$work/t9/edge/fahimni-standalone.caddy" ]; then
+      pass "edge compose + Caddyfile staged outside releases/"
+    else
+      fail "the edge files were not staged at $work/t9/edge"
+    fi
+    if grep -q 'staging the edge config on a stable path' "$work/run4.log"; then pass "installer logs the staging step"; else fail "no staging log line"; fi
+    if read_root "$work/t9/caddy.env" 2>/dev/null | grep -q "^FAHIMNI_CADDYFILE=$work/t9/edge/fahimni-standalone.caddy$"; then
+      pass "caddy.env pins FAHIMNI_CADDYFILE to the stable edge dir"
+    else
+      fail "caddy.env does not pin FAHIMNI_CADDYFILE to the stable edge dir"
+    fi
+    if grep -qE 'CHECK\(S\) FAILED' "$work/run4.log"; then
+      fail "caddy-enabled verification reported failures"
+      grep -E '❌' "$work/run4.log" | sed 's/^/    | /' >&2 || true
+    else
+      pass "caddy-enabled verification passed"
+    fi
   else
     printf '  skip  cannot obtain root for the hermetic run\n'
   fi
