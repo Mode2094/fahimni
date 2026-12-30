@@ -11,26 +11,38 @@
 #      outage, which is exactly when an on-host watchdog stays silent.
 #    • ON-HOST (cron, every minute) — detects the edge/522 class in ~1 minute.
 #
-#  A probe is UP when curl returns 2xx/3xx. On failure it re-checks once after
-#  --confirm-delay seconds (a single blip never alerts), then publishes an
-#  urgent alert to ntfy.sh. With --state-file it alerts only on the up→down
-#  transition and sends a RECOVERED notice on the way back, so a 1-minute cron
-#  does not spam.
+#  A probe is UP when curl returns 2xx/3xx. It also counts a Cloudflare bot
+#  challenge (403 + `cf-mitigated: challenge`) as UP: the edge answered, so the
+#  site is NOT in the 522 state — paging on a WAF challenge would be a false
+#  alarm (Cloudflare challenges datacenter IPs such as GitHub's runners). The
+#  origin itself is proven by the on-host cron, which is never challenged.
+#
+#  On failure it re-checks once after --confirm-delay seconds (a single blip
+#  never alerts), then publishes an urgent alert to ntfy.sh. With --state-file
+#  it alerts only on the up→down transition and sends a RECOVERED notice on the
+#  way back, so a 1-minute cron does not spam.
 #
 #  Exit: 0 = all up (or recovered on re-check); 1 = at least one still down.
 #
 #  Env (flags win):
 #    FAHIMNI_ALERT_NTFY_URL   e.g. https://ntfy.sh/<secret-topic>
 #    FAHIMNI_PROBE_URLS       comma-separated URLs (used when no URL args)
+#    FAHIMNI_PROBE_TIMEOUT    per-request timeout in seconds
+#    FAHIMNI_PROBE_UA         User-Agent (a browser UA avoids WAF challenges)
 # =============================================================================
 set -Eeuo pipefail
 
 DEFAULT_URLS="https://fahimni.me/,https://api.fahimni.me/up,https://www.maryammath.com/"
+DEFAULT_UA='Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36'
 
 ntfy_url="${FAHIMNI_ALERT_NTFY_URL:-}"
 state_file=""
 confirm_delay=8
 timeout="${FAHIMNI_PROBE_TIMEOUT:-15}"
+# A browser UA by default: Cloudflare's bot management challenges curl's own UA
+# from datacenter IPs (broken off-host probe), but lets an ordinary browser UA
+# through to the origin (so a real 522 is seen, not a 403 challenge).
+probe_ua="${FAHIMNI_PROBE_UA:-$DEFAULT_UA}"
 force_alert=0
 no_alert=0
 urls=()
@@ -47,7 +59,7 @@ Usage: uptime-probe.sh [options] [URL ...]
   --no-alert            never publish (print only) — for tests/dry runs
   -h | --help
 
-Env: FAHIMNI_ALERT_NTFY_URL, FAHIMNI_PROBE_URLS, FAHIMNI_PROBE_TIMEOUT
+Env: FAHIMNI_ALERT_NTFY_URL, FAHIMNI_PROBE_URLS, FAHIMNI_PROBE_TIMEOUT, FAHIMNI_PROBE_UA
 EOF
 }
 
@@ -85,15 +97,34 @@ fi
 if [ "${#clean[@]}" -gt 0 ]; then urls=("${clean[@]}"); else urls=(); fi
 [ "${#urls[@]}" -gt 0 ] || { printf 'no probe URLs given\n' >&2; exit 2; }
 
-probe_code() { # -> HTTP status, or 000 when unreachable
-  local c
-  c="$(curl -sS -o /dev/null -w '%{http_code}' --max-time "$timeout" -L "$1" 2>/dev/null)" || c=""
-  [ -n "$c" ] || c=000
-  printf '%s' "$c"
-}
-
-is_up_code() {
-  case "$1" in 2??|3??) return 0 ;; *) return 1 ;; esac
+PROBE_CODE=""
+# probe_up <url> -> 0 when the endpoint answers. Sets PROBE_CODE to the observed
+# status: the numeric code, 000 when unreachable, or e.g. 403* when Cloudflare
+# answered a 403 with a bot challenge (also 0 = up).
+probe_up() {
+  local url="$1" hdr code rc=1
+  hdr="$(mktemp "${TMPDIR:-/tmp}/fahimni-probe.XXXXXX" 2>/dev/null || true)"
+  local args=(-sS -o /dev/null -w '%{http_code}' --max-time "$timeout" -L
+    -A "$probe_ua"
+    -H 'Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'
+    -H 'Accept-Language: en-US,en;q=0.9'
+    -H 'Upgrade-Insecure-Requests: 1')
+  [ -n "$hdr" ] && args+=(-D "$hdr")
+  args+=("$url")
+  code="$(curl "${args[@]}" 2>/dev/null)" || code=""
+  [ -n "$code" ] || code=000
+  PROBE_CODE="$code"
+  case "$code" in
+    2??|3??) rc=0 ;;
+    *)
+      if [ -n "$hdr" ] && [ "$code" = 403 ] \
+         && grep -qi '^cf-mitigated:[[:space:]]*challenge' "$hdr" 2>/dev/null; then
+        PROBE_CODE="${code}*"; rc=0   # bot challenge: edge is up, not a 522
+      fi
+      ;;
+  esac
+  [ -n "$hdr" ] && rm -f "$hdr" 2>/dev/null
+  return "$rc"
 }
 
 is_down_state() { [ -n "$state_file" ] && [ -f "$state_file" ]; }
@@ -120,12 +151,11 @@ printf 'fahimni uptime probe — %s\n' "$(now)"
 
 failed=()
 for u in "${urls[@]}"; do
-  code="$(probe_code "$u")"
-  if is_up_code "$code"; then
-    printf '  UP    %-4s %s\n' "$code" "$u"
+  if probe_up "$u"; then
+    printf '  UP    %-4s %s\n' "$PROBE_CODE" "$u"
   else
-    printf '  DOWN  %-4s %s\n' "$code" "$u"
-    failed+=("$u|$code")
+    printf '  DOWN  %-4s %s\n' "$PROBE_CODE" "$u"
+    failed+=("$u|$PROBE_CODE")
   fi
 done
 
@@ -147,8 +177,7 @@ fi
 still=()
 for f in "${failed[@]}"; do
   u="${f%%|*}"
-  code="$(probe_code "$u")"
-  if ! is_up_code "$code"; then still+=("$u|$code"); fi
+  if ! probe_up "$u"; then still+=("$u|$PROBE_CODE"); fi
 done
 
 if [ "${#still[@]}" -eq 0 ]; then

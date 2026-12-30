@@ -56,12 +56,14 @@ cat > "$bindir/curl" <<'CURLSTUB'
 # Hermetic curl: probes answer from $STUB_CURL_SEQ ("URL CODE[,CODE...]",
 # repeating the last code) via a per-URL counter; publishes are logged.
 allargs="$*"
-is_post=0; url=""; wcode=0
+is_post=0; url=""; wcode=0; hdrfile=""
 while [ $# -gt 0 ]; do
   case "$1" in
     -X) [ "${2:-}" = POST ] && is_post=1; shift 2 ;;
     -w) wcode=1; shift 2 ;;
-    -o|-H|--max-time|--data-binary) shift 2 ;;
+    -o|-H|--max-time|--data-binary|-A) shift 2 ;;
+    -D) hdrfile="${2:-}"; shift 2 ;;
+    -L) shift ;;
     http*) url="$1"; shift ;;
     *) shift ;;
   esac
@@ -85,6 +87,14 @@ if [ -n "$line" ]; then
   code="$(printf '%s' "$codes" | cut -d, -f"$pick")"
 fi
 [ -n "$code" ] || code=000
+# A code ending in "*" means Cloudflare answered with a bot challenge: emit the
+# cf-mitigated header so the probe can classify it, and report the plain code.
+challenge=0
+case "$code" in *'*') challenge=1; code="${code%\*}" ;; esac
+if [ -n "$hdrfile" ]; then
+  { printf 'HTTP/2 %s\n' "$code"
+    [ "$challenge" = 1 ] && printf 'cf-mitigated: challenge\n'; } > "$hdrfile"
+fi
 [ "$wcode" = 1 ] && printf '%s' "$code"
 exit 0
 CURLSTUB
@@ -194,6 +204,26 @@ if env PATH="$bindir:$PATH" FAHIMNI_PROBE_URLS="" \
   fi
 else
   fail "the default-host run failed"
+fi
+
+# A8b: a Cloudflare bot challenge is NOT an outage — no false alarm.
+seq="$work/seq_chal"; printf 'https://chal.test 403*\n' > "$seq"
+if probe "$seq" "$work/l8b" "$work/c8b" --confirm-delay 0 https://chal.test >"$work/o8b" 2>&1; then
+  if grep -q 'UP' "$work/o8b" && [ "$(posts "$work/l8b")" = 0 ]; then
+    pass "a Cloudflare challenge counts as up (no false alert)"
+  else
+    fail "a Cloudflare challenge was mishandled"
+  fi
+else
+  fail "a challenged endpoint should still exit 0"
+fi
+
+# A8c: send a browser UA by default (datacenter-IP WAF challenges) + overridable.
+# shellcheck disable=SC2016  # literal $probe_ua, we grep the source text
+if grep -q 'FAHIMNI_PROBE_UA' "$PROBE" && grep -q -- '-A "\$probe_ua"' "$PROBE"; then
+  pass "the probe sends a browser User-Agent (overridable via FAHIMNI_PROBE_UA)"
+else
+  fail "the probe does not set a User-Agent"
 fi
 
 # ── B. external probe workflow wiring ────────────────────────────────────────
