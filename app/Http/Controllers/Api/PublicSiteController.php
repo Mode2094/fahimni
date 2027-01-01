@@ -715,8 +715,11 @@ class PublicSiteController extends Controller
                 'monthly_price' => (float) $p->monthly_price,
                 'annual_price' => $p->annual_price !== null ? (float) $p->annual_price : null,
                 'currency' => $p->currency ?? 'USD',
-                'max_courses' => $p->max_courses,
-                'max_students' => $p->max_students,
+                // Limits come from the plan's features (`plan_features`), the
+                // single source of truth — the `subscription_plans` table has
+                // no such columns, so reading them off the model returned null.
+                'max_courses' => $p->featureValue('courses_limit'),
+                'max_students' => $p->featureValue('students_limit'),
                 'popular' => (bool) $p->is_popular,
                 'features' => FeatureCatalog::localizeFeatures($p->features),
             ]),

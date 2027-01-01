@@ -3,9 +3,12 @@
 namespace App\Http\Controllers\Api\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Models\PlanFeature;
 use App\Models\Tenant;
 use App\Models\TenantFeatureOverride;
+use App\Plans\EntitlementOverrides;
 use App\Plans\PlanEngine;
+use App\Plans\SubscriptionState;
 use App\Support\AuditLogger;
 use App\Support\FeatureCatalog;
 use Illuminate\Http\JsonResponse;
@@ -57,6 +60,19 @@ class TenantFeatureOverrideController extends Controller
         if (! $feature) {
             return response()->json([
                 'message' => 'Unknown feature key.',
+            ], 422);
+        }
+
+        // "Unlimited" must be genuinely unlimited: never let support store a
+        // finite cap on top of a plan that grants `unlimited`. Such a value is
+        // never a legitimate exception — it is the stale-override defect that
+        // capped an upgraded account below its own plan.
+        $planValue = $this->planFeatureValue($tenant, $data['feature_key']);
+
+        if (EntitlementOverrides::violatesUnlimited($planValue, $data['feature_value'])) {
+            return response()->json([
+                'message' => 'هذه الخطة تمنح هذا العنصر بلا حدود، ولا يمكن تحديد سقف رقمي أقل له. أزل الحد من الخطة أو اختر قيمة "unlimited".',
+                'plan_value' => $planValue,
             ], 422);
         }
 
@@ -113,5 +129,24 @@ class TenantFeatureOverrideController extends Controller
         }
 
         return response()->json(['deleted' => $deleted > 0]);
+    }
+
+    /**
+     * The plan's own value for a feature key on this tenant's effective plan,
+     * or null when the tenant has no plan (the key is unset → a comp).
+     */
+    private function planFeatureValue(string $tenantId, string $featureKey): ?string
+    {
+        $planId = SubscriptionState::make()->resolve($tenantId)['plan_id'] ?? null;
+
+        if (! $planId) {
+            return null;
+        }
+
+        $value = PlanFeature::where('plan_id', $planId)
+            ->where('feature_key', $featureKey)
+            ->value('feature_value');
+
+        return $value === null ? null : (string) $value;
     }
 }

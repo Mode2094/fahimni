@@ -11,6 +11,7 @@ use App\Models\Tenant;
 use App\Models\TenantSubscription;
 use App\Models\Transaction;
 use App\Models\User;
+use App\Plans\EntitlementReconciler;
 use App\Plans\PlanEngine;
 use App\Plans\SubscriptionState;
 use App\Plans\UsageService;
@@ -276,6 +277,16 @@ class ManualSubscriptionService
 
             // Immediate effect on the live plan cache for connected teachers.
             PlanEngine::bumpVersion();
+
+            // A plan swap retires any per-account exception that no longer
+            // raises anything: a limit raised while the tenant was on a lower
+            // plan (e.g. `exams_limit = 200` on Professional) must never keep
+            // capping an account that has since moved to a plan granting more
+            // (`unlimited`). The plan is the floor; a stale exception is
+            // removed so the stored records match what the engine enforces.
+            if ($previousPlanId !== $plan->id) {
+                app(EntitlementReconciler::class)->reconcileTenant($tenant->id, $plan->id);
+            }
 
             AuditLogger::log(
                 $request instanceof Request ? $request : request(),
