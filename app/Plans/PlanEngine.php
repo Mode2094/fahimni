@@ -127,11 +127,17 @@ class PlanEngine
             ->map(fn ($v) => (string) $v)
             ->all();
 
-        // Per-account overrides win over the plan. Support raises one limit for
-        // one account without changing the shared plan (and therefore every
-        // other customer on it). Always queried without the tenant scope so the
-        // snapshot is correct even when resolved for a tenant other than the
-        // current context.
+        // Per-account overrides may raise one entitlement for one account
+        // without changing the shared plan (and therefore every other customer
+        // on it). Always queried without the tenant scope so the snapshot is
+        // correct even when resolved for a tenant other than the current
+        // context.
+        //
+        // Overrides are monotonic: they may grant more than the plan, never
+        // less. A stale override written while the account was on a lower plan
+        // (raising, say, `exams_limit` to 200 on Professional) must not keep
+        // capping an account that has since upgraded to an `unlimited` plan —
+        // so reductions are dropped here. The plan is always the floor.
         $overrides = TenantFeatureOverride::withoutTenant()
             ->where('tenant_id', $tenantId)
             ->pluck('feature_value', 'feature_key')
@@ -139,7 +145,7 @@ class PlanEngine
             ->all();
 
         if ($overrides !== []) {
-            $features = array_merge($features, $overrides);
+            $features = EntitlementOverrides::apply($features, $overrides);
         }
 
         return [

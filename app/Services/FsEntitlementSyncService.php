@@ -166,6 +166,15 @@ class FsEntitlementSyncService
             // partial unique index (active/trialing).
             $this->mirrorSubscription($tenant, $entitlement, $localPlan, $cycle, $expiration, $renewalCancelled, $status);
 
+            // A license purchase/upgrade/downgrade can move the account to a
+            // different plan. Retire any per-account override that no longer
+            // raises anything above the new plan so a stale exception can never
+            // cap a higher plan (the PlanEngine also ignores such overrides at
+            // read time; this keeps the stored records truthful).
+            if ($localPlan) {
+                app(\App\Plans\EntitlementReconciler::class)->reconcileTenant($tenant->id, $localPlan->id);
+            }
+
             // Invalidate the plan cache so the entitlement change is visible
             // immediately (no 5-minute staleness window).
             \App\Plans\PlanEngine::bumpVersion();
