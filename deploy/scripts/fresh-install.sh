@@ -267,10 +267,24 @@ generate_env() {
 
   set_env "$ENVF" APP_ENV production
   set_env "$ENVF" APP_DEBUG false
-  set_env "$ENVF" APP_NAME "فهمني"
+  # APP_NAME is purely cosmetic (display name + mail "from" name). Never
+  # clobber an existing value: on a re-run the operator may have customised it,
+  # and silently rewriting it is what triggered the 2027-01-01 mass logout.
+  if [ -z "$(env_value "$ENVF" APP_NAME)" ]; then
+    set_env "$ENVF" APP_NAME "فهمني"
+  fi
   set_env "$ENVF" APP_URL "https://$API_DOMAIN"
   set_env "$ENVF" FRONTEND_URL "https://$DOMAIN"
   set_env "$ENVF" SESSION_DOMAIN ""
+  # Session identity MUST NOT be derived from APP_NAME. Laravel falls back to
+  # `Str::slug(APP_NAME)` for BOTH the session cookie name (config/session.php)
+  # and the Redis key namespace (config/database.php), so a cosmetic app-name
+  # change renamed the session cookie AND orphaned every live session in Redis
+  # at once — a platform-wide forced logout for signed-in students and teachers
+  # (incident 2027-01-01). Pin both keys to stable, app-name-independent values.
+  # Set-once: an existing value is preserved so a re-run can never rename them.
+  [ -n "$(env_value "$ENVF" SESSION_COOKIE)" ] || set_env "$ENVF" SESSION_COOKIE fhmny-session
+  [ -n "$(env_value "$ENVF" REDIS_PREFIX)" ] || set_env "$ENVF" REDIS_PREFIX fhmny-database-
   set_env "$ENVF" SANCTUM_STATEFUL_DOMAINS "$DOMAIN,www.$DOMAIN,$API_DOMAIN"
   set_env "$ENVF" CORS_ALLOWED_ORIGINS "https://$DOMAIN,https://www.$DOMAIN"
   set_env "$ENVF" NEXT_PUBLIC_API_URL "/api/v1"
