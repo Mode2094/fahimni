@@ -132,13 +132,26 @@ http_code() { # http_code <url> [curl args...]
 }
 
 set_env() { # set_env <file> <key> <value>  (never prints the value)
-  local file="$1" key="$2" value="$3" tmp
+  local file="$1" key="$2" value="$3" tmp quoted
+  # This file is read by BOTH Laravel's dotenv parser AND bash: lib.sh's
+  # `load_env_file` runs `set -a; source "$file"`. So a value must be valid in
+  # both. An unquoted value with a space makes bash treat the tail as a command
+  # — the 2027-01-01 deploy wrote `MAIL_FROM_NAME=منصة فهمني`, which broke the
+  # off-site backup job outright ("line 194: فهمني: command not found").
+  # Quote anything that is not a bare shell-safe token; escape `\` and `"`
+  # because bash processes those inside a double-quoted string.
+  if [[ "$value" =~ ^[A-Za-z0-9_./:@,+-]*$ ]]; then
+    quoted="$value"
+  else
+    quoted="${value//\\/\\\\}"
+    quoted="\"${quoted//\"/\\\"}\""
+  fi
   tmp="$(mktemp)"
   if grep -q "^${key}=" "$file"; then
-    awk -v k="$key" -v v="$value" 'BEGIN{FS=OFS="="} $1==k{print k"="v; next} {print}' "$file" > "$tmp"
+    awk -v k="$key" -v v="$quoted" 'BEGIN{FS=OFS="="} $1==k{print k"="v; next} {print}' "$file" > "$tmp"
   else
     cat "$file" > "$tmp"
-    printf '%s=%s\n' "$key" "$value" >> "$tmp"
+    printf '%s=%s\n' "$key" "$quoted" >> "$tmp"
   fi
   cat "$tmp" > "$file"
   rm -f "$tmp"
@@ -267,10 +280,24 @@ generate_env() {
 
   set_env "$ENVF" APP_ENV production
   set_env "$ENVF" APP_DEBUG false
-  set_env "$ENVF" APP_NAME "فهمني"
+  # APP_NAME is purely cosmetic (display name + mail "from" name). Never
+  # clobber an existing value: on a re-run the operator may have customised it,
+  # and silently rewriting it is what triggered the 2027-01-01 mass logout.
+  if [ -z "$(env_value "$ENVF" APP_NAME)" ]; then
+    set_env "$ENVF" APP_NAME "فهمني"
+  fi
   set_env "$ENVF" APP_URL "https://$API_DOMAIN"
   set_env "$ENVF" FRONTEND_URL "https://$DOMAIN"
   set_env "$ENVF" SESSION_DOMAIN ""
+  # Session identity MUST NOT be derived from APP_NAME. Laravel falls back to
+  # `Str::slug(APP_NAME)` for BOTH the session cookie name (config/session.php)
+  # and the Redis key namespace (config/database.php), so a cosmetic app-name
+  # change renamed the session cookie AND orphaned every live session in Redis
+  # at once — a platform-wide forced logout for signed-in students and teachers
+  # (incident 2027-01-01). Pin both keys to stable, app-name-independent values.
+  # Set-once: an existing value is preserved so a re-run can never rename them.
+  [ -n "$(env_value "$ENVF" SESSION_COOKIE)" ] || set_env "$ENVF" SESSION_COOKIE fhmny-session
+  [ -n "$(env_value "$ENVF" REDIS_PREFIX)" ] || set_env "$ENVF" REDIS_PREFIX fhmny-database-
   set_env "$ENVF" SANCTUM_STATEFUL_DOMAINS "$DOMAIN,www.$DOMAIN,$API_DOMAIN"
   set_env "$ENVF" CORS_ALLOWED_ORIGINS "https://$DOMAIN,https://www.$DOMAIN"
   set_env "$ENVF" NEXT_PUBLIC_API_URL "/api/v1"

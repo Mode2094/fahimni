@@ -691,18 +691,51 @@ class ExamAttemptController extends Controller
             ];
         }
 
-        // Replace this attempt's draft answers in one transaction. An
-        // in-progress attempt has no graded answers yet, so replacing the whole
-        // set is safe and keeps repeated autosaves from piling up.
+        // Persist the draft in one transaction. The attempt row lock serializes
+        // overlapping autosaves — a debounced burst, a retry after a dropped
+        // connection, or a reconnect racing the final submit — so two writers
+        // can never both delete-then-insert the same answer and trip the
+        // (exam_attempt_id, exam_question_id) unique index.
         DB::transaction(function () use ($attempt, $rows) {
-            ExamAnswer::where('exam_attempt_id', $attempt->id)->delete();
+            ExamAttempt::whereKey($attempt->id)->lockForUpdate()->first();
 
-            if ($rows !== []) {
-                ExamAnswer::insert($rows);
-            }
+            $this->replaceAttemptAnswers($attempt, $rows);
         });
 
         return response()->json(['saved' => true, 'count' => count($rows)]);
+    }
+
+    /**
+     * Converge an attempt's stored answers onto exactly the given rows.
+     *
+     * Autosave repeats by design (debounced typing, a retry after a dropped
+     * connection, a reconnect racing the final submit), so a plain
+     * delete-then-insert is unsafe: two overlapping writes hit the
+     * `(exam_attempt_id, exam_question_id)` unique index and fail with a
+     * duplicate-key error, or deadlock while both take a share lock on the
+     * referenced attempt row. Upserting the incoming rows and deleting only the
+     * ones the payload dropped makes the write idempotent: running it once or
+     * five times leaves the same answer set. Callers hold the attempt's row
+     * lock so concurrent writers serialize instead of racing.
+     *
+     * @param  array<int, array<string, mixed>>  $rows
+     */
+    private function replaceAttemptAnswers(ExamAttempt $attempt, array $rows): void
+    {
+        $keep = array_column($rows, 'exam_question_id');
+
+        // Drop only the answers this payload no longer contains (a cleared
+        // question), never the ones it re-states — those are upserted below.
+        ExamAnswer::where('exam_attempt_id', $attempt->id)
+            ->when($keep !== [], fn ($query) => $query->whereNotIn('exam_question_id', $keep))
+            ->delete();
+
+        if ($rows !== []) {
+            ExamAnswer::upsert($rows, ['exam_attempt_id', 'exam_question_id'], [
+                'question_id', 'given_answer', 'is_correct', 'points_earned',
+                'points_max', 'time_spent_seconds', 'updated_at',
+            ]);
+        }
     }
 
     /**
@@ -809,6 +842,22 @@ class ExamAttemptController extends Controller
         $exam = Exam::findOrFail($examId);
         if ($exam->isPractice()) {
             return $this->complete($request, $examId, $attemptId);
+        }
+
+        // Idempotent retry. A submit whose response was lost (connection died
+        // after the server committed) or that a client re-sent must return the
+        // stored result, not a 404. The answers are already graded and the
+        // attempt is spent, so re-submitting must neither re-grade, re-notify
+        // reviewers, nor look like a failure to the student. Mirrors the
+        // `complete()` contract (`already_completed`).
+        $alreadySubmitted = ExamAttempt::where('exam_id', $exam->id)
+            ->where('id', $attemptId)
+            ->where('user_id', $request->user()->id)
+            ->whereIn('status', ['submitted', 'completed'])
+            ->first();
+
+        if ($alreadySubmitted !== null) {
+            return $this->submittedResult($alreadySubmitted, $exam, $request, alreadySubmitted: true);
         }
 
         $reviewNotification = null;
@@ -940,10 +989,11 @@ class ExamAttemptController extends Controller
             ];
         }
 
-        // Drop any autosaved drafts from this attempt before writing the final,
-        // graded answer set (otherwise a reconnect-then-submit would duplicate).
-        ExamAnswer::where('exam_attempt_id', $attempt->id)->delete();
-        ExamAnswer::insert($answersData);
+        // Replace any autosaved drafts with the final, graded answer set. The
+        // attempt row is locked above, so this converges even when a debounced
+        // autosave fired just before submit — otherwise the reconnect-then-submit
+        // path would duplicate or deadlock on the unique index.
+        $this->replaceAttemptAnswers($attempt, $answersData);
 
         // An ungraded exercise (skill practice, or a worksheet the teacher
         // created without a pass mark) is never sent to the manual-review
@@ -1000,14 +1050,6 @@ class ExamAttemptController extends Controller
             ];
         }
 
-        $attemptsUsed = $this->scopeToTerm(
-            ExamAttempt::where('exam_id', $exam->id)
-                ->where('user_id', $request->user()->id)
-                ->where('status', 'submitted'),
-            $attempt->academic_term_id !== null ? (string) $attempt->academic_term_id : null
-        )->count();
-        $attemptsLeft = $exam->max_attempts > 0 ? max(0, $exam->max_attempts - $attemptsUsed) : -1;
-
         if ($passed && ! $exam->isUngraded()) {
             app(StudentGamificationService::class)->award(
                 $request->user(),
@@ -1020,17 +1062,42 @@ class ExamAttemptController extends Controller
             );
         }
 
+        return $this->submittedResult($attempt, $exam, $request, alreadySubmitted: false);
+    }
+
+    /**
+     * The canonical response for a submitted attempt, built entirely from what
+     * the server already stored. Reused by the idempotent retry path so a
+     * replayed submit returns exactly what the first one did — no re-grading,
+     * no second notification, no lost answers.
+     */
+    private function submittedResult(
+        ExamAttempt $attempt,
+        Exam $exam,
+        Request $request,
+        bool $alreadySubmitted,
+    ): JsonResponse {
+        $attemptsUsed = $this->scopeToTerm(
+            ExamAttempt::where('exam_id', $exam->id)
+                ->where('user_id', $request->user()->id)
+                ->where('status', 'submitted'),
+            $attempt->academic_term_id !== null ? (string) $attempt->academic_term_id : null
+        )->count();
+
         return response()->json([
             'attempt' => new ExamAttemptResource($attempt->fresh(['answers'])),
+            'already_submitted' => $alreadySubmitted,
             'result' => [
-                'score' => $earnedPoints,
-                'total' => $totalPoints,
-                'percentage' => $percentage,
-                'passed' => $passed,
-                'needs_review' => $needsReview,
+                'score' => (float) $attempt->score,
+                'total' => (float) $attempt->total_points,
+                'percentage' => (float) $attempt->percentage,
+                'passed' => (bool) $attempt->passed,
+                'needs_review' => (bool) $attempt->needs_review,
                 'ungraded' => $exam->isUngraded(),
                 'pass_mark' => $exam->pass_mark_percent,
-                'attempts_left' => $attemptsLeft,
+                'attempts_left' => $exam->max_attempts > 0
+                    ? max(0, $exam->max_attempts - $attemptsUsed)
+                    : -1,
             ],
         ]);
     }
