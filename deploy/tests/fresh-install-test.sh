@@ -408,7 +408,7 @@ GETENTSTUB
     # space written unquoted makes bash try to run the tail as a command: the
     # 2027-01-01 deploy emitted `MAIL_FROM_NAME=منصة فهمني`, which broke the
     # off-site backup job outright ("line 194: فهمني: command not found").
-    envcopy="$work/t9/env.sourcecheck"
+    envcopy="$work/env.sourcecheck"
     if read_root "$work/t9/production.env" > "$envcopy" 2>/dev/null \
         && bash -c "set -a; . '$envcopy'; set +a" >/dev/null 2>&1; then
       pass "generated env file is safe to source in bash (values are quoted)"
@@ -420,6 +420,7 @@ GETENTSTUB
     else
       fail "non-ASCII display names are written unquoted"
     fi
+    rm -f "$envcopy"
 
     if run_installer "$work/run2.log" --admin-email admin@fahimni.test; then
       pass "second run succeeded"
