@@ -110,6 +110,14 @@ if grep -q 'init-env.sh' "$SCRIPT"; then pass "reuses init-env.sh to generate se
 if grep -q 'SUPER_ADMIN_PASSWORD' "$SCRIPT"; then pass "wires the super-admin password"; else fail "no super-admin handling"; fi
 if grep -q 'migrate' "$SCRIPT" && grep -q 'seed' "$SCRIPT"; then pass "waits for the migrate+seed service"; else fail "no migrate/seed handling"; fi
 
+# ── T5b: set_env quotes values (the env file is bash-sourced) ────────────────
+printf '\n-- T5b env values are quoted for both parsers\n'
+if grep -q 'quoted=' "$SCRIPT" && grep -q 'MAIL_FROM_NAME' "$SCRIPT"; then
+  pass "set_env quotes values that are not shell-safe"
+else
+  fail "set_env writes raw values — an Arabic display name would break \`source\`"
+fi
+
 # ── T6: standalone Caddy edge is independent of other projects ───────────────
 printf '\n-- T6 the Caddy edge is standalone\n'
 for f in "$CADDYFILE" "$CADDY_COMPOSE" "$CADDY_ENV_EXAMPLE"; do
@@ -394,6 +402,24 @@ GETENTSTUB
 
     db1="$(read_root "$work/t9/production.env" | sed -n 's/^DB_PASSWORD=//p' | head -1 || true)"
     if [ -n "$db1" ]; then pass "generated a DB password"; else fail "no DB password generated"; fi
+
+    # The env file is read by BOTH Laravel's dotenv parser AND bash (lib.sh's
+    # load_env_file runs `set -a; source "$file"`). A non-ASCII value with a
+    # space written unquoted makes bash try to run the tail as a command: the
+    # 2027-01-01 deploy emitted `MAIL_FROM_NAME=منصة فهمني`, which broke the
+    # off-site backup job outright ("line 194: فهمني: command not found").
+    envcopy="$work/t9/env.sourcecheck"
+    if read_root "$work/t9/production.env" > "$envcopy" 2>/dev/null \
+        && bash -c "set -a; . '$envcopy'; set +a" >/dev/null 2>&1; then
+      pass "generated env file is safe to source in bash (values are quoted)"
+    else
+      fail "generated env file is not sourceable — an unquoted value with a space"
+    fi
+    if grep -q '^MAIL_FROM_NAME="' "$envcopy" && grep -q '^SUPER_ADMIN_NAME="' "$envcopy"; then
+      pass "non-ASCII display names are quoted so both parsers agree"
+    else
+      fail "non-ASCII display names are written unquoted"
+    fi
 
     if run_installer "$work/run2.log" --admin-email admin@fahimni.test; then
       pass "second run succeeded"

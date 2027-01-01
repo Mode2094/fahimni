@@ -444,14 +444,17 @@ class TeacherRequirements2026_12Test extends TenantTestCase
         $this->assertSame(1, ExamAttempt::where('exam_id', $exam->id)->count(), 'opening must not create a second attempt');
         $this->assertSame(1, $second->json('attempts_left'), 'an unsubmitted attempt consumes nothing');
 
-        // A duplicate submit is refused, not double-recorded.
+        // A duplicate submit is idempotent: it returns the stored result
+        // instead of a 404 and never double-records the attempt.
         $attemptId = $first->json('attempt.id');
         $eq = ExamQuestion::where('exam_id', $exam->id)->firstOrFail();
         $payload = ['answers' => [[
             'exam_question_id' => $eq->id, 'question_id' => $eq->question_id, 'given_answer' => 'x',
         ]]];
         $this->withHeaders($headers)->postJson("/api/v1/exams/{$exam->id}/attempts/{$attemptId}/submit", $payload)->assertOk();
-        $this->withHeaders($headers)->postJson("/api/v1/exams/{$exam->id}/attempts/{$attemptId}/submit", $payload)->assertNotFound();
+        $this->withHeaders($headers)->postJson("/api/v1/exams/{$exam->id}/attempts/{$attemptId}/submit", $payload)
+            ->assertOk()
+            ->assertJsonPath('already_submitted', true);
 
         $this->assertSame(1, ExamAttempt::where('exam_id', $exam->id)->count());
     }

@@ -18,6 +18,7 @@ use Tests\TestCase;
 class SessionIdentityPinningTest extends TestCase
 {
     private const COOKIE = 'fhmny-session';
+
     private const PREFIX = 'fhmny-database-';
 
     public function test_config_reads_session_identity_from_dedicated_env_keys(): void
@@ -74,16 +75,32 @@ class SessionIdentityPinningTest extends TestCase
     {
         $this->assertFileExists(base_path('lang/ar/auth.php'));
 
+        // Every key the English file exposes must have an Arabic counterpart:
+        // a missing file or key silently falls back to English on an otherwise
+        // fully Arabic UI — the bug this pins down.
+        $english = require base_path('lang/en/auth.php');
+        $arabic = require base_path('lang/ar/auth.php');
+
+        foreach (array_keys($english) as $key) {
+            if (! is_string($key)) {
+                continue;
+            }
+
+            $this->assertArrayHasKey($key, $arabic, "lang/ar/auth.php is missing '{$key}'");
+            $this->assertMatchesRegularExpression(
+                '/[\x{0600}-\x{06FF}]/u',
+                (string) $arabic[$key],
+                "'auth.{$key}' is not Arabic",
+            );
+        }
+
         app()->setLocale('ar');
-        $arabic = (string) __('auth.failed');
+        $arabicFailed = (string) __('auth.failed');
 
         app()->setLocale('en');
-        $english = (string) __('auth.failed');
+        $englishFailed = (string) __('auth.failed');
 
-        // A missing lang/ar/auth.php silently falls back to the English string
-        // on an otherwise fully Arabic UI — the bug this pins down.
-        $this->assertNotSame($english, $arabic);
-        $this->assertMatchesRegularExpression('/[\x{0600}-\x{06FF}]/u', $arabic);
+        $this->assertNotSame($englishFailed, $arabicFailed);
     }
 
     private function read(string $relative): string

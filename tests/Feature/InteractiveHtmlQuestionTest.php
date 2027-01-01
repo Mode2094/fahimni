@@ -443,9 +443,12 @@ class InteractiveHtmlQuestionTest extends TenantTestCase
             ->assertJsonPath('result.needs_review', true);
 
         $this->app['auth']->forgetGuards();
+        // A replayed submit returns the stored result (no 404) and must not
+        // enqueue a second review notification for the teacher.
         $this->withHeaders($studentHeaders)
             ->postJson("/api/v1/exams/{$exam->id}/attempts/{$attemptId}/submit", $submitPayload)
-            ->assertNotFound();
+            ->assertOk()
+            ->assertJsonPath('already_submitted', true);
 
         $this->assertDatabaseHas('notifications', [
             'tenant_id' => $tenant->id,

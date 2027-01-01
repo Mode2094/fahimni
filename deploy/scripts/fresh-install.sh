@@ -132,13 +132,26 @@ http_code() { # http_code <url> [curl args...]
 }
 
 set_env() { # set_env <file> <key> <value>  (never prints the value)
-  local file="$1" key="$2" value="$3" tmp
+  local file="$1" key="$2" value="$3" tmp quoted
+  # This file is read by BOTH Laravel's dotenv parser AND bash: lib.sh's
+  # `load_env_file` runs `set -a; source "$file"`. So a value must be valid in
+  # both. An unquoted value with a space makes bash treat the tail as a command
+  # — the 2027-01-01 deploy wrote `MAIL_FROM_NAME=منصة فهمني`, which broke the
+  # off-site backup job outright ("line 194: فهمني: command not found").
+  # Quote anything that is not a bare shell-safe token; escape `\` and `"`
+  # because bash processes those inside a double-quoted string.
+  if [[ "$value" =~ ^[A-Za-z0-9_./:@,+-]*$ ]]; then
+    quoted="$value"
+  else
+    quoted="${value//\\/\\\\}"
+    quoted="\"${quoted//\"/\\\"}\""
+  fi
   tmp="$(mktemp)"
   if grep -q "^${key}=" "$file"; then
-    awk -v k="$key" -v v="$value" 'BEGIN{FS=OFS="="} $1==k{print k"="v; next} {print}' "$file" > "$tmp"
+    awk -v k="$key" -v v="$quoted" 'BEGIN{FS=OFS="="} $1==k{print k"="v; next} {print}' "$file" > "$tmp"
   else
     cat "$file" > "$tmp"
-    printf '%s=%s\n' "$key" "$value" >> "$tmp"
+    printf '%s=%s\n' "$key" "$quoted" >> "$tmp"
   fi
   cat "$tmp" > "$file"
   rm -f "$tmp"

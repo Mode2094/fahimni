@@ -844,6 +844,22 @@ class ExamAttemptController extends Controller
             return $this->complete($request, $examId, $attemptId);
         }
 
+        // Idempotent retry. A submit whose response was lost (connection died
+        // after the server committed) or that a client re-sent must return the
+        // stored result, not a 404. The answers are already graded and the
+        // attempt is spent, so re-submitting must neither re-grade, re-notify
+        // reviewers, nor look like a failure to the student. Mirrors the
+        // `complete()` contract (`already_completed`).
+        $alreadySubmitted = ExamAttempt::where('exam_id', $exam->id)
+            ->where('id', $attemptId)
+            ->where('user_id', $request->user()->id)
+            ->whereIn('status', ['submitted', 'completed'])
+            ->first();
+
+        if ($alreadySubmitted !== null) {
+            return $this->submittedResult($alreadySubmitted, $exam, $request, alreadySubmitted: true);
+        }
+
         $reviewNotification = null;
         $response = DB::transaction(function () use ($request, $examId, $attemptId, &$reviewNotification) {
             return $this->submitWithinTransaction($request, $examId, $attemptId, $reviewNotification);
@@ -1034,14 +1050,6 @@ class ExamAttemptController extends Controller
             ];
         }
 
-        $attemptsUsed = $this->scopeToTerm(
-            ExamAttempt::where('exam_id', $exam->id)
-                ->where('user_id', $request->user()->id)
-                ->where('status', 'submitted'),
-            $attempt->academic_term_id !== null ? (string) $attempt->academic_term_id : null
-        )->count();
-        $attemptsLeft = $exam->max_attempts > 0 ? max(0, $exam->max_attempts - $attemptsUsed) : -1;
-
         if ($passed && ! $exam->isUngraded()) {
             app(StudentGamificationService::class)->award(
                 $request->user(),
@@ -1054,17 +1062,42 @@ class ExamAttemptController extends Controller
             );
         }
 
+        return $this->submittedResult($attempt, $exam, $request, alreadySubmitted: false);
+    }
+
+    /**
+     * The canonical response for a submitted attempt, built entirely from what
+     * the server already stored. Reused by the idempotent retry path so a
+     * replayed submit returns exactly what the first one did — no re-grading,
+     * no second notification, no lost answers.
+     */
+    private function submittedResult(
+        ExamAttempt $attempt,
+        Exam $exam,
+        Request $request,
+        bool $alreadySubmitted,
+    ): JsonResponse {
+        $attemptsUsed = $this->scopeToTerm(
+            ExamAttempt::where('exam_id', $exam->id)
+                ->where('user_id', $request->user()->id)
+                ->where('status', 'submitted'),
+            $attempt->academic_term_id !== null ? (string) $attempt->academic_term_id : null
+        )->count();
+
         return response()->json([
             'attempt' => new ExamAttemptResource($attempt->fresh(['answers'])),
+            'already_submitted' => $alreadySubmitted,
             'result' => [
-                'score' => $earnedPoints,
-                'total' => $totalPoints,
-                'percentage' => $percentage,
-                'passed' => $passed,
-                'needs_review' => $needsReview,
+                'score' => (float) $attempt->score,
+                'total' => (float) $attempt->total_points,
+                'percentage' => (float) $attempt->percentage,
+                'passed' => (bool) $attempt->passed,
+                'needs_review' => (bool) $attempt->needs_review,
                 'ungraded' => $exam->isUngraded(),
                 'pass_mark' => $exam->pass_mark_percent,
-                'attempts_left' => $attemptsLeft,
+                'attempts_left' => $exam->max_attempts > 0
+                    ? max(0, $exam->max_attempts - $attemptsUsed)
+                    : -1,
             ],
         ]);
     }

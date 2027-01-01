@@ -13,6 +13,7 @@ use App\Models\Tenant;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Testing\TestResponse;
 use Symfony\Component\Uid\UuidV7;
 
 /**
@@ -33,9 +34,13 @@ class ExamAutosaveIdempotencyTest extends TenantTestCase
     use RefreshDatabase;
 
     private Tenant $tenant;
+
     private User $student;
+
     private Exam $exam;
+
     private ExamQuestion $first;
+
     private ExamQuestion $second;
 
     protected function setUp(): void
@@ -94,7 +99,7 @@ class ExamAutosaveIdempotencyTest extends TenantTestCase
     }
 
     /** @param array<int, array<string, mixed>> $answers */
-    private function autosave(string $attemptId, array $answers): \Illuminate\Testing\TestResponse
+    private function autosave(string $attemptId, array $answers): TestResponse
     {
         return $this->withHeaders($this->authHeaders($this->student, $this->tenant))
             ->postJson("/api/v1/exams/{$this->exam->id}/attempts/{$attemptId}/autosave", [
@@ -103,7 +108,7 @@ class ExamAutosaveIdempotencyTest extends TenantTestCase
     }
 
     /** @param array<int, array<string, mixed>> $answers */
-    private function submit(string $attemptId, array $answers): \Illuminate\Testing\TestResponse
+    private function submit(string $attemptId, array $answers): TestResponse
     {
         return $this->withHeaders($this->authHeaders($this->student, $this->tenant))
             ->postJson("/api/v1/exams/{$this->exam->id}/attempts/{$attemptId}/submit", [
@@ -240,6 +245,30 @@ class ExamAutosaveIdempotencyTest extends TenantTestCase
         // The refused write must not have wiped the saved answer.
         $this->assertSame(1, ExamAnswer::where('exam_attempt_id', $attemptId)->count());
         $this->assertSame('["opt-a"]', $this->rawAnswer($attemptId, $this->first->id));
+    }
+
+    public function test_a_replayed_submit_returns_the_stored_result(): void
+    {
+        $attemptId = $this->startAttempt();
+
+        $payload = [$this->gradedAnswer($this->first, ['opt-a'])];
+
+        $first = $this->submit($attemptId, $payload);
+        $first->assertOk()->assertJsonPath('already_submitted', false);
+        $score = $first->json('result.score');
+        $submittedAt = (string) ExamAttempt::whereKey($attemptId)->value('submitted_at');
+
+        // The student's connection dropped after the server committed and the
+        // client re-sent the submit (or they hit submit again on a reload). The
+        // retry must return the same result — never a 404 that reads as failure,
+        // never a second grading pass, never a lost answer.
+        $retry = $this->submit($attemptId, $payload);
+        $retry->assertOk()->assertJsonPath('already_submitted', true);
+
+        $this->assertSame($score, $retry->json('result.score'));
+        $this->assertSame($submittedAt, (string) ExamAttempt::whereKey($attemptId)->value('submitted_at'));
+        $this->assertSame(1, ExamAttempt::where('exam_id', $this->exam->id)->count());
+        $this->assertSame(1, ExamAnswer::where('exam_attempt_id', $attemptId)->count());
     }
 
     public function test_autosaved_answer_round_trips_on_resume(): void
