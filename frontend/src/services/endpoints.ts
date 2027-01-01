@@ -1,4 +1,5 @@
 import api from './api';
+import type { LessonNote } from '@/lib/lesson-notes';
 import type { LoginResponse, User, Tenant, Course, Section, Lesson, Exam, Question, SubscriptionPlan, Payment, Invoice, Enrollment, RecommenderQuestion, PlanRecommendationResponse } from '@/types/api';
 
 export const auth = {
@@ -10,9 +11,6 @@ export const auth = {
 export const tenants = {
   list: () => api.get<{ tenants: Tenant[] }>('/tenants').then(r => r.data.tenants),
   create: (d: { name: string; slug: string }) => api.post<{ tenant: Tenant }>('/tenants', d).then(r => r.data.tenant),
-  get: (id: string) => api.get<{ tenant: Tenant }>(`/tenants/${id}`).then(r => r.data.tenant),
-  update: (id: string, d: any) => api.put<{ tenant: Tenant }>(`/tenants/${id}`, d).then(r => r.data.tenant),
-  remove: (id: string) => api.delete(`/tenants/${id}`),
 };
 
 export const courses = {
@@ -92,6 +90,34 @@ export const notificationsApi = {
   markAllAsRead: () => api.post('/notifications/read-all'),
 };
 
+/* Platform notifications from the Super Admin ("إدارة منصة فهمني") — a system
+ * kept separate from tenant announcements/notifications. Teachers may read and
+ * mark-read only; there is no delete method here on purpose. */
+export const teacherNotificationsApi = {
+  list: (perPage = 20) => api.get<{ notifications: any[]; meta: any }>(`/admin-notifications?per_page=${perPage}`).then(r => r.data),
+  unreadCount: () => api.get<{ unread_count: number }>('/admin-notifications/unread-count').then(r => r.data.unread_count),
+  get: (id: string) => api.get<{ notification: any }>(`/admin-notifications/${id}`).then(r => r.data.notification),
+  markRead: (id: string) => api.post<{ unread_count: number }>(`/admin-notifications/${id}/read`).then(r => r.data),
+  markAllRead: () => api.post<{ unread_count: number }>('/admin-notifications/read-all').then(r => r.data),
+  contact: (id: string, body: string) => api.post(`/admin-notifications/${id}/contact`, { body }).then(r => r.data),
+};
+
+/* Super-Admin management of platform notifications to teachers. */
+export const adminNotificationsApi = {
+  list: (params: Record<string, any> = {}) => api.get<{ notifications: any[]; meta: any; stats: any }>('/admin/teacher-notifications', { params }).then(r => r.data),
+  get: (id: string) => api.get<{ notification: any }>(`/admin/teacher-notifications/${id}`).then(r => r.data.notification),
+  create: (d: any) => api.post<{ notification: any }>('/admin/teacher-notifications', d).then(r => r.data.notification),
+  update: (id: string, d: any) => api.put<{ notification: any }>(`/admin/teacher-notifications/${id}`, d).then(r => r.data.notification),
+  send: (id: string) => api.post<{ recipient_count: number; notification: any }>(`/admin/teacher-notifications/${id}/send`).then(r => r.data),
+  retract: (id: string) => api.post<{ notification: any }>(`/admin/teacher-notifications/${id}/retract`).then(r => r.data),
+  remove: (id: string) => api.delete(`/admin/teacher-notifications/${id}`),
+  teachers: () => api.get<{ teachers: any[] }>('/admin/teacher-notifications/teachers').then(r => r.data.teachers),
+  previewRecipients: (d: { audience: 'all' | 'selected'; target_user_ids?: string[] }) =>
+    api.post<{ count: number; recipients: any[] }>('/admin/teacher-notifications/recipients', d).then(r => r.data),
+  contact: (d: { user_id: string; subject: string; body: string; notification_id?: string }) =>
+    api.post('/admin/teacher-notifications/contact', d).then(r => r.data),
+};
+
 export const preferencesApi = {
   list: () => api.get<{ preferences: any[] }>('/preferences').then(r => r.data.preferences),
   update: (d: { notification_type: string; is_enabled: boolean; channels: string[] }) => api.put('/preferences', d),
@@ -104,6 +130,7 @@ export const pushTokens = {
 
 export const announcementsApi = {
   list: (perPage = 20) => api.get<{ announcements: any[]; meta: any }>(`/announcements?per_page=${perPage}`).then(r => r.data),
+  get: (id: string) => api.get<{ announcement: any }>(`/announcements/${id}`).then(r => r.data.announcement),
   create: (d: any) => api.post('/announcements', d),
   update: (id: string, d: any) => api.put(`/announcements/${id}`, d),
   remove: (id: string) => api.delete(`/announcements/${id}`),
@@ -122,13 +149,123 @@ export const chatApi = {
 
 export const dashboardApi = {
   teacherStats: () => api.get<any>('/dashboard').then(r => r.data),
+  studentOverview: () => api.get<StudentDashboardOverview>('/dashboard').then(r => r.data),
   teacherUpcomingLessons: () => api.get<{ lessons: any[] }>('/teacher/scheduled-lessons', { params: { upcoming: 1 } }).then(r => r.data.lessons),
   studentLessons: () => api.get<{ lessons: any[] }>('/scheduled-lessons').then(r => r.data.lessons),
+};
+
+export type StudentDashboardOverview = {
+  learning_tasks: {
+    due_assignments: {
+      id: string;
+      course_id: string;
+      course_title: string | null;
+      title: string;
+      due_at: string;
+      allow_late: boolean;
+      is_overdue: boolean;
+    }[];
+    upcoming_exams: {
+      id: string;
+      course_id: string;
+      course_title: string | null;
+      title: string;
+      starts_at: string | null;
+      ends_at: string;
+    }[];
+  };
 };
 
 export const favoritesApi = {
   list: () => api.get<{ favorites: any[] }>('/student/favorites').then(r => r.data.favorites),
   toggle: (courseId: string) => api.post<{ favorited: boolean }>(`/student/favorites/${courseId}`).then(r => r.data),
+};
+
+/**
+ * ملاحظات الطالب وعلاماتهم المرجعية — خاصة بالطالب نفسه؛ لا مشاركة.
+ * الخادم يتحقّق من ملكية الدرس وصلاحية الوصول في كل عملية.
+ */
+export const notesApi = {
+  list: (params: { course_id?: string; lesson_id?: string; type?: 'note' | 'bookmark'; q?: string; page?: number; per_page?: number } = {}) =>
+    api.get<{ data: LessonNote[]; meta: any }>('/student/notes', { params }).then(r => r.data),
+  summary: () => api.get<{ courses: any[] }>('/student/notes/summary').then(r => r.data.courses),
+  create: (payload: { lesson_id: string; type?: 'note' | 'bookmark'; body?: string | null; position_seconds?: number | null; duration_seconds?: number | null; video_id?: string | null }) =>
+    api.post<{ note: LessonNote }>('/student/notes', payload).then(r => r.data.note),
+  update: (id: string, payload: { body?: string | null; position_seconds?: number | null }) =>
+    api.put<{ note: LessonNote }>(`/student/notes/${id}`, payload).then(r => r.data.note),
+  remove: (id: string) => api.delete<{ ok: boolean }>(`/student/notes/${id}`).then(r => r.data),
+};
+
+/** ملف/مستند في مكتبة المعلم القابلة لإعادة الاستخدام (PDF/صور). */
+export type LibraryFileItem = {
+  id: string;
+  title: string;
+  category: string | null;
+  original_name: string;
+  extension: string | null;
+  mime_type: string | null;
+  size_bytes: number;
+  is_downloadable: boolean;
+  previewable: boolean;
+  created_at: string | null;
+  /** نقطة التذكرة الموقّعة التي يقرأ منها العارض — نسبية إلى الـ API. */
+  url: string;
+  course_ids?: string[] | null;
+  group_ids?: string[] | null;
+  courses?: { id: string; title: string }[] | null;
+  groups?: { id: string; name: string }[] | null;
+};
+
+/** مجلد مسمّى داخل المكتبة («دوسيات»، «إجابات»…) — الفئة هي اسم المجلد. */
+export type LibraryFolder = {
+  id: string;
+  name: string;
+  files_count?: number | null;
+};
+
+/**
+ * المكتبة المستقلة (دوسيات/أوراق عمل/امتحانات/إجابات) — يستعملها المعلم
+ * للرفع والمشاركة، والطالب للاستعراض فقط. الخادم يتحقّق من الصلاحية في كل طلب.
+ */
+export const libraryApi = {
+  list: (params: { q?: string; category?: string; course_id?: string; sort?: string; dir?: string } = {}) =>
+    api.get<{ files: LibraryFileItem[]; can_manage: boolean }>('/library/files', { params })
+      .then(r => ({ files: r.data.files ?? [], can_manage: !!r.data.can_manage })),
+  categories: () => api.get<{ categories: string[] }>('/library/categories').then(r => r.data.categories ?? []),
+  folders: () => api.get<{ folders: LibraryFolder[] }>('/library/folders').then(r => r.data.folders ?? []),
+  createFolder: (name: string) =>
+    api.post<{ folder: LibraryFolder }>('/library/folders', { name }).then(r => r.data.folder),
+  updateFolder: (id: string, name: string) =>
+    api.put<{ folder: LibraryFolder }>(`/library/folders/${id}`, { name }).then(r => r.data.folder),
+  deleteFolder: (id: string) => api.delete<{ message: string }>(`/library/folders/${id}`).then(r => r.data),
+  upload: (
+    file: File,
+    meta: { title?: string; category?: string } = {},
+    onProgress?: (percent: number) => void,
+  ) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    if (meta.title) fd.append('title', meta.title);
+    if (meta.category) fd.append('category', meta.category);
+    return api.post<{ file: LibraryFileItem }>('/library/files', fd, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 0,
+      onUploadProgress: (e) => {
+        if (onProgress && e.total) onProgress(Math.round((e.loaded / e.total) * 100));
+      },
+    }).then(r => r.data.file);
+  },
+  update: (id: string, payload: { title?: string; category?: string | null; is_downloadable?: boolean; course_ids?: string[]; group_ids?: string[] }) =>
+    api.put<{ file: LibraryFileItem }>(`/library/files/${id}`, payload).then(r => r.data.file),
+  remove: (id: string) => api.delete<{ message: string }>(`/library/files/${id}`).then(r => r.data),
+  assignGroups: (id: string, groupIds: string[]) =>
+    api.put<{ file: LibraryFileItem }>(`/library/files/${id}/groups`, { group_ids: groupIds }).then(r => r.data.file),
+  lessonFiles: (lessonId: string) =>
+    api.get<{ files: LibraryFileItem[] }>(`/lessons/${lessonId}/library-files`).then(r => r.data.files ?? []),
+  attachToLesson: (lessonId: string, fileIds: string[]) =>
+    api.post<{ files: LibraryFileItem[] }>(`/lessons/${lessonId}/library-files`, { file_ids: fileIds }).then(r => r.data.files ?? []),
+  detachFromLesson: (lessonId: string, fileId: string) =>
+    api.delete<{ message: string }>(`/lessons/${lessonId}/library-files/${fileId}`).then(r => r.data),
 };
 
 export const planRecommender = {

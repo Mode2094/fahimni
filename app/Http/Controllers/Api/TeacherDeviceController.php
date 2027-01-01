@@ -5,16 +5,23 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Enrollment;
 use App\Models\ExamAttempt;
+use App\Models\Lesson;
+use App\Models\LessonProgress;
 use App\Models\StudentAchievement;
 use App\Models\StudentDeviceLimit;
 use App\Models\StudentPoint;
 use App\Models\TenantSetting;
+use App\Models\TenantUser;
 use App\Models\User;
 use App\Models\UserDevice;
 use App\Services\StudentGamificationService;
+use App\Services\StudentSeatService;
+use App\Support\ArabicSearch;
+use App\Support\AuditLogger;
 use App\Support\DevicePolicy;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Symfony\Component\Uid\UuidV7;
 
 class TeacherDeviceController extends Controller
@@ -83,16 +90,34 @@ class TeacherDeviceController extends Controller
 
         $tenantId = $this->tenantId($request);
 
-        $userIds = Enrollment::where('tenant_id', $tenantId)
-            ->pluck('user_id')
-            ->unique()
-            ->values();
+        $validated = $request->validate([
+            'q' => 'nullable|string|max:120',
+            'course_id' => 'nullable|uuid',
+            'per_page' => 'nullable|integer|min:1|max:100',
+            'page' => 'nullable|integer|min:1',
+        ]);
 
-        $students = User::whereIn('id', $userIds)
+        // The full tenant roster is the base; search and course filters are
+        // applied in SQL so they keep working however large the roster grows.
+        $base = User::whereIn('id', Enrollment::where('tenant_id', $tenantId)->pluck('user_id'));
+
+        if (filled($validated['q'] ?? null)) {
+            ArabicSearch::applyTo($base, 'name', $validated['q']);
+        }
+
+        if (filled($validated['course_id'] ?? null)) {
+            $base->whereIn('id', Enrollment::where('tenant_id', $tenantId)
+                ->where('course_id', $validated['course_id'])
+                ->pluck('user_id'));
+        }
+
+        $students = (clone $base)
             ->orderBy('name')
-            ->get();
+            ->paginate(min(max((int) ($validated['per_page'] ?? 25), 1), 100));
 
-        $limits = StudentDeviceLimit::where('tenant_id', $tenantId)->get()->keyBy('student_id');
+        $userIds = collect($students->items())->pluck('id')->values();
+
+        $limits = StudentDeviceLimit::where('tenant_id', $tenantId)->whereIn('student_id', $userIds)->get()->keyBy('student_id');
         $deviceCounts = UserDevice::where('tenant_id', $tenantId)
             ->whereIn('user_id', $userIds)
             ->selectRaw('user_id, count(*) as total')
@@ -105,8 +130,19 @@ class TeacherDeviceController extends Controller
             ->groupBy('user_id')
             ->pluck('total', 'user_id');
 
+        // The courses each student is enrolled in, so the teacher list can be
+        // filtered by course without opening every profile.
+        $enrollmentsByUser = Enrollment::with('course:id,title')
+            ->where('tenant_id', $tenantId)
+            ->whereIn('user_id', $userIds)
+            ->get()
+            ->groupBy('user_id');
+
+        // Ungraded exercises carry no grade at all, so they must never distort
+        // a student's average or pass count — only real graded attempts count.
         $attemptStats = ExamAttempt::where('tenant_id', $tenantId)
             ->whereIn('user_id', $userIds)
+            ->whereHas('exam', fn ($q) => $q->graded())
             ->selectRaw('user_id, count(*) as attempts, avg(percentage) as avg_percentage, sum(case when passed then 1 else 0 end) as passed')
             ->groupBy('user_id')
             ->get()
@@ -114,20 +150,34 @@ class TeacherDeviceController extends Controller
 
         $defaultMax = DevicePolicy::maxDevices($tenantId);
 
-        $gamification = app(StudentGamificationService::class);
-
         $points = StudentPoint::where('tenant_id', $tenantId)
+            ->whereIn('user_id', $userIds)
             ->selectRaw('user_id, SUM(points) as total')
             ->groupBy('user_id')
             ->pluck('total', 'user_id');
 
         $achievementCounts = StudentAchievement::where('tenant_id', $tenantId)
+            ->whereIn('user_id', $userIds)
             ->selectRaw('user_id, count(*) as total')
             ->groupBy('user_id')
             ->pluck('total', 'user_id');
 
+        // Tenant-wide totals for the header cards — the whole roster, so a
+        // search or a page change never distorts them. Only real graded
+        // attempts count towards «اختبارات ناجحة»; ungraded exercises never do.
+        $stats = [
+            'students' => Enrollment::where('tenant_id', $tenantId)->distinct()->count('user_id'),
+            'points' => (int) StudentPoint::where('tenant_id', $tenantId)->sum('points'),
+            'achievements' => StudentAchievement::where('tenant_id', $tenantId)->count(),
+            'exams_passed' => (int) ExamAttempt::where('tenant_id', $tenantId)
+                ->whereHas('exam', fn ($q) => $q->graded())
+                ->where('passed', true)
+                ->count(),
+        ];
+
         return response()->json([
-            'students' => $students->map(fn (User $s) => [
+            'stats' => $stats,
+            'students' => collect($students->items())->map(fn (User $s) => [
                 'id' => $s->id,
                 'name' => $s->name,
                 'email' => $s->email,
@@ -135,6 +185,11 @@ class TeacherDeviceController extends Controller
                 'joined_at' => $s->created_at?->toIso8601String(),
                 'last_login_at' => $s->last_login_at?->toIso8601String(),
                 'courses_count' => (int) ($enrollmentCounts[$s->id] ?? 0),
+                'courses' => ($enrollmentsByUser[$s->id] ?? collect())
+                    ->map(fn (Enrollment $e) => ['id' => $e->course_id, 'title' => $e->course?->title])
+                    ->filter(fn ($c) => (bool) $c['title'])
+                    ->unique('id')
+                    ->values(),
                 'attempts_count' => (int) ($attemptStats[$s->id]->attempts ?? 0),
                 'avg_percentage' => round((float) ($attemptStats[$s->id]->avg_percentage ?? 0), 1),
                 'passed_count' => (int) ($attemptStats[$s->id]->passed ?? 0),
@@ -144,6 +199,12 @@ class TeacherDeviceController extends Controller
                 'max_devices' => $limits->has($s->id) ? $limits[$s->id]->max_devices : $defaultMax,
                 'override' => $limits->has($s->id),
             ]),
+            'pagination' => [
+                'current_page' => $students->currentPage(),
+                'last_page' => $students->lastPage(),
+                'per_page' => $students->perPage(),
+                'total' => $students->total(),
+            ],
         ]);
     }
 
@@ -259,6 +320,70 @@ class TeacherDeviceController extends Controller
         return response()->json(['message' => 'Student limit removed — using platform default.']);
     }
 
+    /**
+     * حذف حساب طالب من هذه المنصة (حذف ناعم قابل للاستعادة).
+     *
+     * A teacher who sees a duplicated or stray student account (a student who
+     * re-registered with a new code) can remove it here. The account is
+     * soft-deleted — rows, results and history are preserved for audit — and
+     * its enrollments in THIS workspace are archived so the plan seat is
+     * released. It never touches an account that also belongs to another
+     * workspace, and never a staff or super-admin account.
+     */
+    public function destroyStudent(Request $request, string $studentId): JsonResponse
+    {
+        $this->ensureTeacher($request);
+
+        $tenantId = $this->tenantId($request);
+
+        $student = User::whereHas('tenantPivots', fn ($q) => $q
+                ->withoutGlobalScope('tenant')
+                ->where('tenant_id', $tenantId)
+                ->where('role', 'student'))
+            ->findOrFail($studentId);
+
+        if ((string) $request->user()->id === (string) $student->id || $student->is_super_admin) {
+            return response()->json(['message' => 'You cannot delete this account.'], 422);
+        }
+
+        // An account shared with another workspace is not ours to delete:
+        // removing it here would lock the student out elsewhere.
+        $otherMemberships = TenantUser::withoutGlobalScope('tenant')
+            ->where('user_id', $student->id)
+            ->where('tenant_id', '!=', $tenantId)
+            ->where('status', 'active')
+            ->count();
+
+        if ($otherMemberships > 0) {
+            return response()->json([
+                'message' => 'This account also belongs to another workspace and cannot be deleted from here.',
+            ], 422);
+        }
+
+        // Release the seat this account held here. Enrollments are archived
+        // (never hard-deleted), so progress and results stay for audit.
+        Enrollment::where('tenant_id', $tenantId)
+            ->where('user_id', $student->id)
+            ->whereIn('status', Enrollment::EFFECTIVE_STATUSES)
+            ->update(['status' => 'archived', 'archived_at' => now()]);
+
+        StudentDeviceLimit::where('tenant_id', $tenantId)->where('student_id', $student->id)->delete();
+        UserDevice::where('tenant_id', $tenantId)->where('user_id', $student->id)->delete();
+
+        $student->increment('auth_version');
+        $student->tokens()->delete();
+        $student->delete(); // soft delete — the row is kept for audits
+
+        app(StudentSeatService::class)->flushUsageCache($tenantId);
+
+        AuditLogger::log($request, 'teacher.student_deleted', 'user', $student->id, [
+            'email' => $student->email,
+            'tenant_id' => $tenantId,
+        ]);
+
+        return response()->json(['message' => 'Student deleted.']);
+    }
+
     public function resetDevices(Request $request, string $studentId): JsonResponse
     {
         $this->ensureTeacher($request);
@@ -267,13 +392,172 @@ class TeacherDeviceController extends Controller
         $student = User::whereIn('id', Enrollment::where('tenant_id', $tenantId)->pluck('user_id'))
             ->findOrFail($studentId);
 
+        $removedIds = UserDevice::where('tenant_id', $tenantId)
+            ->where('user_id', $student->id)
+            ->pluck('device_id')
+            ->all();
+
         $deleted = UserDevice::where('tenant_id', $tenantId)
             ->where('user_id', $student->id)
             ->delete();
 
+        // A reset is only real if the removed devices cannot silently take the
+        // slot back. Any still-open session on a removed device (a stale tab, a
+        // video request) would otherwise re-register it on its very next call
+        // and re-consume the released slot — the exact "reset did not work"
+        // loop teachers hit. Revoking the sessions forces a fresh sign-in, so
+        // the released slot stays released and the student can log in from the
+        // device they actually want to use.
+        $this->revokeSessions($student, $removedIds);
+
+        AuditLogger::log($request, 'teacher.devices_reset', 'user', $student->id, [
+            'tenant_id' => $tenantId,
+            'deleted' => $deleted,
+        ]);
+
         return response()->json([
             'message' => "Devices reset for {$student->name}. They can now log in from a new device.",
             'deleted' => $deleted,
+        ]);
+    }
+
+    /**
+     * إزالة جهاز واحد مُحدَّد بمعرّفه.
+     *
+     * Removing one registered device (a lost phone, a shared/unauthorized
+     * browser) frees its slot and revokes the session bound to it. Web sessions
+     * cannot be targeted one-by-one, so the student is asked to sign in again
+     * everywhere — which also guarantees the removed device cannot re-register
+     * silently and take the slot back.
+     */
+    public function removeDevice(Request $request, string $studentId, string $deviceId): JsonResponse
+    {
+        $this->ensureTeacher($request);
+
+        $tenantId = $this->tenantId($request);
+        $student = User::whereIn('id', Enrollment::where('tenant_id', $tenantId)->pluck('user_id'))
+            ->findOrFail($studentId);
+
+        $device = UserDevice::where('tenant_id', $tenantId)
+            ->where('user_id', $student->id)
+            ->where('id', $deviceId)
+            ->first();
+
+        if (! $device) {
+            return response()->json(['message' => 'Device not found.'], 404);
+        }
+
+        $removedDeviceId = $device->device_id;
+        $device->delete();
+
+        $this->revokeSessions($student, [$removedDeviceId]);
+
+        AuditLogger::log($request, 'teacher.device_removed', 'user', $student->id, [
+            'tenant_id' => $tenantId,
+            'device_id' => $removedDeviceId,
+        ]);
+
+        return response()->json([
+            'message' => 'Device removed. The student must sign in again from that device.',
+            'deleted' => 1,
+        ]);
+    }
+
+    /**
+     * End the sessions that could still occupy the slots we just released.
+     *
+     * Bumping `auth_version` invalidates every first-party web (cookie) session
+     * on the next request (see EnsureAccountActive); deleting the student's
+     * Sanctum tokens invalidates every mobile/token session. Both are needed so
+     * a removed device cannot re-register itself through a protected endpoint
+     * (e.g. video playback) without an explicit re-login.
+     *
+     * @param  array<int, string>  $removedDeviceIds
+     */
+    private function revokeSessions(User $student, array $removedDeviceIds = []): void
+    {
+        $student->increment('auth_version');
+
+        $tokens = $student->tokens();
+        if ($removedDeviceIds !== []) {
+            // Prefer precision: only the tokens bound to the devices we removed.
+            // (Web sessions are still covered by the auth_version bump above.)
+            $tokens->whereIn('device_id', $removedDeviceIds);
+        }
+        $tokens->delete();
+    }
+
+    /**
+     * إعادة تعيين أجهزة كل طلاب المنصة دفعة واحدة.
+     *
+     * A term change or a device audit often needs everyone re-approved at once.
+     * One query removes every registered device of this tenant's students,
+     * scoped strictly to this tenant. Separate from any limit change and from
+     * per-student overrides. It also revokes the affected students' sessions so
+     * a still-open tab cannot silently re-register a removed device and take the
+     * slot back.
+     */
+    public function resetAllDevices(Request $request): JsonResponse
+    {
+        $this->ensureTeacher($request);
+
+        $tenantId = $this->tenantId($request);
+
+        $studentIds = Enrollment::where('tenant_id', $tenantId)
+            ->pluck('user_id')
+            ->unique()
+            ->values();
+
+        $deleted = UserDevice::where('tenant_id', $tenantId)
+            ->whereIn('user_id', $studentIds)
+            ->delete();
+
+        // Release the slots for real: end the sessions of every affected
+        // student so none of them can re-register a removed device without a
+        // fresh sign-in. One bulk bump + one bulk token delete (no per-student
+        // round trips).
+        if ($studentIds->isNotEmpty()) {
+            User::whereIn('id', $studentIds)->increment('auth_version');
+
+            DB::table('personal_access_tokens')
+                ->where('tokenable_type', (new User)->getMorphClass())
+                ->whereIn('tokenable_id', $studentIds)
+                ->delete();
+        }
+
+        AuditLogger::log($request, 'teacher.devices_reset_all', null, null, [
+            'tenant_id' => $tenantId,
+            'deleted' => $deleted,
+            'students' => $studentIds->count(),
+        ]);
+
+        return response()->json([
+            'message' => 'Devices reset for all students. They can now log in from a new device.',
+            'deleted' => $deleted,
+            'students' => $studentIds->count(),
+        ]);
+    }
+
+    /**
+     * إعادة تعيين تجاوزات الأجهزة الفردية لكل الطلاب دفعة واحدة.
+     *
+     * Clears every per-student device *override*, so every student falls back to
+     * the tenant default limit. This is a policy reset only: it never unbinds a
+     * device and never forces a sign-out — keep it distinct from the device
+     * reset above and from the default-limit control.
+     */
+    public function resetAllLimits(Request $request): JsonResponse
+    {
+        $this->ensureTeacher($request);
+
+        $tenantId = $this->tenantId($request);
+
+        $removed = StudentDeviceLimit::where('tenant_id', $tenantId)->delete();
+
+        return response()->json([
+            'message' => "All individual device grants were removed — every student now uses the default ($removed removed).",
+            'removed' => $removed,
+            'default_max_devices' => DevicePolicy::maxDevices($tenantId),
         ]);
     }
 
@@ -287,6 +571,94 @@ class TeacherDeviceController extends Controller
 
         return response()->json([
             'activity' => app(StudentGamificationService::class)->activityFeed($student, $tenantId, 100),
+        ]);
+    }
+
+    /**
+     * تقرير مشاهدة الفيديو لكل طالب: كل درس فيديو منشور في كورساته مع ما شاهده
+     * فعلاً — يفسّر للطالب المعلم سبب بقاء التقدّم عند صفر ومتى يلزم تدخّل.
+     *
+     * Per-video watch report for one student: every published video lesson in the
+     * courses they are enrolled in, its duration, how much they genuinely
+     * watched, completion state and coverage. Read-only; scoped to this tenant's
+     * own students.
+     */
+    public function videoProgress(Request $request, string $studentId): JsonResponse
+    {
+        $this->ensureTeacher($request);
+
+        $tenantId = $this->tenantId($request);
+        $student = User::whereIn('id', Enrollment::where('tenant_id', $tenantId)->pluck('user_id'))
+            ->findOrFail($studentId);
+
+        $enrollments = Enrollment::with('course:id,title')
+            ->where('tenant_id', $tenantId)
+            ->where('user_id', $student->id)
+            ->get();
+
+        $courseIds = $enrollments->pluck('course_id')->all();
+
+        $videoLessons = Lesson::withoutTenant()
+            ->where('lesson_type', 'video')
+            ->where('is_published', true)
+            ->whereHas('section', fn ($q) => $q->whereIn('course_id', $courseIds))
+            ->with('section:id,course_id')
+            ->orderBy('sort_order')
+            ->get();
+
+        $progress = LessonProgress::withoutTenant()
+            ->whereIn('enrollment_id', $enrollments->pluck('id')->all())
+            ->whereIn('lesson_id', $videoLessons->pluck('id')->all())
+            ->get()
+            ->keyBy('lesson_id');
+
+        $totalWatch = 0;
+        $completedCount = 0;
+
+        $courses = $enrollments->map(function (Enrollment $enrollment) use ($videoLessons, $progress, &$totalWatch, &$completedCount) {
+            $lessons = $videoLessons
+                ->filter(fn (Lesson $l) => $l->section?->course_id === $enrollment->course_id)
+                ->map(function (Lesson $lesson) use ($progress, &$totalWatch, &$completedCount) {
+                    $row = $progress->get($lesson->id);
+                    $watch = (int) ($row->watch_time_seconds ?? 0);
+                    $durationSeconds = (int) $lesson->duration_minutes * 60;
+
+                    $totalWatch += $watch;
+                    if ($row?->status === 'completed') {
+                        $completedCount++;
+                    }
+
+                    return [
+                        'lesson_id' => $lesson->id,
+                        'lesson_title' => $lesson->title,
+                        'duration_minutes' => (int) $lesson->duration_minutes,
+                        'watch_time_seconds' => $watch,
+                        'coverage_percent' => $durationSeconds > 0
+                            ? min(100, (int) round($watch / $durationSeconds * 100))
+                            : ($row?->status === 'completed' ? 100 : 0),
+                        'status' => $row?->status ?? 'not_started',
+                        'completed_at' => $row?->completed_at?->toIso8601String(),
+                    ];
+                })
+                ->values();
+
+            return [
+                'enrollment_id' => $enrollment->id,
+                'course_id' => $enrollment->course_id,
+                'course_title' => $enrollment->course?->title,
+                'progress_percent' => (float) $enrollment->progress_percent,
+                'lessons' => $lessons,
+            ];
+        })->values();
+
+        return response()->json([
+            'student' => ['id' => $student->id, 'name' => $student->name],
+            'summary' => [
+                'videos_total' => $videoLessons->count(),
+                'videos_completed' => $completedCount,
+                'watch_seconds_total' => $totalWatch,
+            ],
+            'courses' => $courses,
         ]);
     }
 
